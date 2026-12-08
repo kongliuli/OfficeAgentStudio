@@ -1,0 +1,28 @@
+# .NET 构建产物与缓存
+bin/
+obj/
+publish/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+
+# 测试与临时日志
+TestResults/
+scripts/*.log
+
+# Office-Git 本地运行态数据
+.officegit/
+src/Studio.Host/.officegit/
+
+# 前端临时打包目录
+.vendor-tmp/
+.pdf-vendor-tmp/
+node_modules/
+
+# 系统与编辑器缓存
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

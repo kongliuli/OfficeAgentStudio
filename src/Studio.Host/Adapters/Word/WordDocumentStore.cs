@@ -1,0 +1,469 @@
+using System.Text.Json;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
+using Studio.Host.GitEngine;
+using Studio.Host.Security;
+
+namespace Studio.Host.Adapters.Word;
+
+public sealed record WordMutationTrackReceipt(
+    string DocumentId,
+    string HotCommitId,
+    string ColdCommitHash,
+    bool ColdCommitted,
+    WordProjectionResult Projection);
+
+public sealed class WordDocumentStore
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private readonly string _docsRoot;
+    private readonly OpenXmlWordEngine _engine;
+    private readonly SqliteHotSnapshotEngine _hotEngine;
+    private readonly NativeGitColdRepository _coldRepo;
+    private readonly DocumentLockRegistry _locks;
+
+    public WordDocumentStore(
+        string docsRoot,
+        OpenXmlWordEngine engine,
+        SqliteHotSnapshotEngine hotEngine,
+        NativeGitColdRepository coldRepo,
+        DocumentLockRegistry? locks = null)
+    {
+        _docsRoot = Path.GetFullPath(docsRoot);
+        Directory.CreateDirectory(_docsRoot);
+        _engine = engine;
+        _hotEngine = hotEngine;
+        _coldRepo = coldRepo;
+        _locks = locks ?? DocumentLockRegistry.Shared;
+    }
+
+    private Task<IDisposable> AcquireDocLockAsync(string documentId, CancellationToken ct) =>
+        _locks.AcquireAsync($"word:{documentId}", ct);
+
+    public string ResolveDocxPath(string documentId, bool createSampleIfMissing = true)
+    {
+        ValidateDocumentId(documentId);
+        var path = DocumentIdGuard.ResolveSafePath(_docsRoot, $"{documentId}.docx");
+        if (createSampleIfMissing && !File.Exists(path))
+        {
+            var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                CreateDefaultSampleDocument(tmp);
+                File.Move(tmp, path, overwrite: true);
+            }
+            catch
+            {
+                DocumentIdGuard.TryDeleteFile(tmp);
+                throw;
+            }
+        }
+        return path;
+    }
+
+    public async Task<byte[]> ReadBytesAsync(string documentId, bool createSampleIfMissing = true, CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId, createSampleIfMissing);
+        return await File.ReadAllBytesAsync(path, ct);
+    }
+
+    public async Task<WordOutlineResult> InspectOutlineAsync(string documentId, CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        return _engine.InspectOutline(path);
+    }
+
+    public async Task<IReadOnlyList<WordBlockRecord>> ReadBlocksAsync(
+        string documentId,
+        string? startBlockId = null,
+        int maxBlocks = 50,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        return _engine.ReadBlocks(path, startBlockId, maxBlocks);
+    }
+
+    public async Task<WordProjectionResult> GetProjectionAsync(string documentId, CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        return _engine.BuildProjection(path);
+    }
+
+    public async Task<WordMutationTrackReceipt> CheckpointAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        string author,
+        string message,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        return await RecordTracksLockedAsync(
+            workspaceId,
+            branchId,
+            documentId,
+            path,
+            author,
+            message,
+            new { tool = "git_checkpoint_or_branch", action = "checkpoint" },
+            forceKeyframe: true,
+            ct);
+    }
+
+    public async Task<(WordProposeEditResult Edit, WordMutationTrackReceipt Track)> ProposeEditAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordProposeEditRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var edit = _engine.ProposeEdit(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? BuildEditSummary(request.FindText, request.ReplaceText)
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                request.Author,
+                message,
+                new { tool = "word_propose_edit", request.BlockId, edit.DeletedRevisionId, edit.InsertedRevisionId },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (edit, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(WordAddCommentResult Comment, WordMutationTrackReceipt Track)> AddCommentAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordAddCommentRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var comment = _engine.AddComment(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"添加审阅批注：{TruncateText(request.CommentText, 24)}"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                request.Author,
+                message,
+                new { tool = "word_manage_comments", request.BlockId, comment.CommentId },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (comment, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(WordResolveRevisionsResult Resolved, WordMutationTrackReceipt Track)> ResolveRevisionsAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        IReadOnlyCollection<string>? revisionIds,
+        bool accept,
+        string author = "human:studio",
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var resolved = _engine.ResolveRevisions(staging, revisionIds, accept);
+            var verb = accept ? "接受" : "拒绝";
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"{verb} {resolved.ResolvedIds.Count} 处文档修订"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                author,
+                message,
+                new { tool = "word_resolve_revisions", accept, resolved.AcceptedCount, resolved.RejectedCount, resolved.ResolvedIds },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (resolved, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(WordSearchReplaceResult Result, WordMutationTrackReceipt? Track)> SearchAndReplaceAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        string query,
+        string? replaceWith,
+        bool caseSensitive,
+        bool dryRun,
+        string author,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+
+        if (dryRun)
+        {
+            var found = _engine.SearchAndReplace(path, query, replaceWith, caseSensitive, dryRun: true, author);
+            return (found, null);
+        }
+
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _engine.SearchAndReplace(staging, query, replaceWith ?? string.Empty, caseSensitive, dryRun: false, author);
+            if (result.TotalMatches == 0)
+            {
+                DocumentIdGuard.TryDeleteFile(staging);
+                return (result, null);
+            }
+
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"修订模式批量替换「{query}」为「{replaceWith ?? ""}」（共 {result.TotalMatches} 处）"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(author) ? "agent:mcp" : author,
+                message,
+                new { tool = "word_search_and_replace", query, replaceWith, result.TotalMatches, result.BlocksAffected },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(WordInsertStructureResult Result, WordMutationTrackReceipt Track)> InsertStructureAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordInsertStructureRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _engine.InsertStructure(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"在文档中插入 {result.Kind} 结构（{result.InsertedElements} 项）"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author,
+                message,
+                new { tool = "word_insert_structure", result.Kind, result.AnchorBlockId, result.Position, result.InsertedElements },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<WordProjectionResult> RestoreFromColdCommitAsync(
+        string documentId,
+        string coldCommitHash,
+        ColdWorkbookExporter exporter,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId, createSampleIfMissing: false);
+        var bytes = await exporter.ExportOoxmlAsync(documentId, coldCommitHash, ct);
+        await DocumentIdGuard.WriteBytesAtomicallyAsync(path, bytes, ct);
+        return _engine.BuildProjection(path);
+    }
+
+    private async Task<WordMutationTrackReceipt> RecordTracksLockedAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        string docxPath,
+        string author,
+        string message,
+        object toolTrace,
+        bool forceKeyframe,
+        CancellationToken ct)
+    {
+        var coldCommit = await _coldRepo.CommitDocumentAsync(
+            documentId,
+            docxPath,
+            message,
+            authorName: author,
+            authorEmail: "studio@local.officegit",
+            ct: ct);
+
+        var projection = _engine.BuildProjection(docxPath);
+        var projectionJson = JsonSerializer.Serialize(projection, JsonOptions);
+        var enrichedTrace = new
+        {
+            kind = "word",
+            coldCommitHash = coldCommit.CommitHash,
+            coldCommitted = coldCommit.Committed,
+            detail = toolTrace
+        };
+        var traceJson = JsonSerializer.Serialize(enrichedTrace, JsonOptions);
+
+        var hotCommit = await _hotEngine.CommitAsync(
+            workspaceId,
+            branchId,
+            documentId,
+            projectionJson,
+            author: author,
+            message: message,
+            toolTraceJson: traceJson,
+            forceKeyframe: forceKeyframe,
+            ct: ct);
+
+        return new WordMutationTrackReceipt(
+            documentId,
+            hotCommit.Commit.CommitId,
+            coldCommit.CommitHash,
+            coldCommit.Committed,
+            projection);
+    }
+
+    private static void CreateDefaultSampleDocument(string path)
+    {
+        using var doc = WordprocessingDocument.Create(path, WordprocessingDocumentType.Document);
+        var mainPart = doc.AddMainDocumentPart();
+        var body = new Body();
+
+        body.AppendChild(new Paragraph(
+            new ParagraphProperties(new ParagraphStyleId { Val = "Heading1" }),
+            new Run(new Text("Q4 Financial Review & Commentary"))));
+
+        body.AppendChild(new Paragraph(
+            new Run(new Text("Total revenue grew ") { Space = SpaceProcessingModeValues.Preserve }),
+            new Run(
+                new RunProperties(new Bold()),
+                new Text("15%") { Space = SpaceProcessingModeValues.Preserve }),
+            new Run(new Text(" quarter-over-quarter driven by North region expansion.") { Space = SpaceProcessingModeValues.Preserve })));
+
+        body.AppendChild(new Paragraph(
+            new Run(new Text("Operating margin remains stable while cloud infrastructure spending is under review."))));
+
+        var table = new Table(
+            new TableProperties(),
+            new TableGrid(new GridColumn { Width = "2400" }, new GridColumn { Width = "2400" }, new GridColumn { Width = "2400" }),
+            new TableRow(
+                new TableCell(new Paragraph(new Run(new RunProperties(new Bold()), new Text("Region")))),
+                new TableCell(new Paragraph(new Run(new RunProperties(new Bold()), new Text("Q3")))),
+                new TableCell(new Paragraph(new Run(new RunProperties(new Bold()), new Text("Q4"))))),
+            new TableRow(
+                new TableCell(new Paragraph(new Run(new Text("North")))),
+                new TableCell(new Paragraph(new Run(new Text("1200")))),
+                new TableCell(new Paragraph(new Run(new Text("1560"))))),
+            new TableRow(
+                new TableCell(new Paragraph(new Run(new Text("South")))),
+                new TableCell(new Paragraph(new Run(new Text("980")))),
+                new TableCell(new Paragraph(new Run(new Text("1120"))))));
+        body.AppendChild(table);
+
+        mainPart.Document = new Document(body);
+        mainPart.Document.Save();
+    }
+
+    private static string BuildEditSummary(string? findText, string? replaceText)
+    {
+        if (string.IsNullOrEmpty(findText)) return $"补充段落内容：{TruncateText(replaceText, 20)}";
+        if (string.IsNullOrEmpty(replaceText)) return $"删除文本“{TruncateText(findText, 16)}”";
+        return $"修订“{TruncateText(findText, 12)}”为“{TruncateText(replaceText, 12)}”";
+    }
+
+    private static string TruncateText(string? s, int max)
+    {
+        var t = (s ?? string.Empty).Trim();
+        return t.Length <= max ? t : t[..max] + "…";
+    }
+
+    private static void ValidateDocumentId(string documentId) =>
+        DocumentIdGuard.Validate(documentId, nameof(documentId));
+}

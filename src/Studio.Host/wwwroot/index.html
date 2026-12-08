@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self';" />
+  <title data-i18n="site.title">智办套件 · Office Agent Studio</title>
+  <link rel="stylesheet" href="./vendor/univer-sheets-core.css" />
+  <link rel="stylesheet" href="./styles/studio.css?v=0.9.0" />
+</head>
+<body>
+  <!-- 独立应用启动台（默认无关联，各自独立进入） -->
+  <section id="app-launcher" class="launcher-page">
+    <div class="launcher-lang-float">
+      <button id="btn-lang-launcher" class="ghost-btn lang-switch-btn" type="button" data-i18n="lang.toggle" data-i18n-title="lang.toggle.title">EN</button>
+    </div>
+
+    <div class="launcher-inner">
+      <div class="launcher-hero">
+        <div class="launcher-logo">✦</div>
+        <h1 class="launcher-title" data-i18n="launcher.title">智办 AI 办公套件</h1>
+        <p class="launcher-sub" data-i18n="launcher.sub">四款独立轻量办公应用，各自专注单一文档，支持实时 AI 动画演示、过程重播与分层版本线。</p>
+      </div>
+
+      <div class="launcher-grid">
+        <a class="app-card" href="?app=excel" data-app-launch="excel">
+          <div class="app-card-icon tone-excel">📊</div>
+          <div class="app-card-body">
+            <div class="app-card-title" data-i18n="app.excel.name">智办表格</div>
+            <div class="app-card-desc" data-i18n="app.excel.desc">智能分析数据趋势、自动核对与修复公式、可视化的单元格律动写入与回放。</div>
+          </div>
+          <div class="app-card-foot"><span data-i18n="launcher.open">独立打开</span><span>→</span></div>
+        </a>
+
+        <a class="app-card" href="?app=word" data-app-launch="word">
+          <div class="app-card-icon tone-word">📝</div>
+          <div class="app-card-body">
+            <div class="app-card-title" data-i18n="app.word.name">智办文档</div>
+            <div class="app-card-desc" data-i18n="app.word.desc">原生修订留痕、合同审阅批注、最终态与修订态一键切换，每步皆可追溯恢复。</div>
+          </div>
+          <div class="app-card-foot"><span data-i18n="launcher.open">独立打开</span><span>→</span></div>
+        </a>
+
+        <a class="app-card" href="?app=pdf" data-app-launch="pdf">
+          <div class="app-card-icon tone-pdf">📑</div>
+          <div class="app-card-body">
+            <div class="app-card-title" data-i18n="app.pdf.name">智办 PDF</div>
+            <div class="app-card-desc" data-i18n="app.pdf.desc">离线高清阅读、智能提炼重点、自由框选与 AI 高亮批注，内置隐藏文本安全防护。</div>
+          </div>
+          <div class="app-card-foot"><span data-i18n="launcher.open">独立打开</span><span>→</span></div>
+        </a>
+
+        <a class="app-card" href="?app=ppt" data-app-launch="ppt">
+          <div class="app-card-icon tone-ppt">📽</div>
+          <div class="app-card-body">
+            <div class="app-card-title" data-i18n="app.ppt.name">智办演示</div>
+            <div class="app-card-desc" data-i18n="app.ppt.desc">高清宽屏演示舞台、自动检查文字溢出与排版重叠、一键生成演讲备注与克隆模板页。</div>
+          </div>
+          <div class="app-card-foot"><span data-i18n="launcher.open">独立打开</span><span>→</span></div>
+        </a>
+      </div>
+
+      <div class="launcher-note" data-i18n="launcher.note">每个应用拥有独立的文档列表、独立 AI 对话上下文与独立分层历史版本线，互不干扰。</div>
+    </div>
+  </section>
+
+  <!-- 独立单应用工作台（仅展示当前选中的那一款 Office 应用） -->
+  <div id="studio-layout" class="studio-shell" style="display:none;">
+    <header class="topbar">
+      <div class="topbar-left">
+        <a id="btn-back-launcher" class="ghost-btn back-btn" href="?" data-i18n="topbar.back" data-i18n-title="topbar.back.title" title="返回独立应用启动台">← 套件</a>
+        <div id="app-identity" class="app-identity">
+          <span id="app-identity-icon" class="app-id-icon tone-excel">📊</span>
+          <span id="app-identity-name" class="app-id-name" data-i18n="app.excel.name">智办表格</span>
+        </div>
+        <span class="top-sep"></span>
+        <div class="doc-picker-wrap">
+          <select id="doc-select" class="doc-select" data-i18n-title="topbar.doc.title" title="切换当前应用的文档"></select>
+        </div>
+        <span class="sync-pill" data-i18n-title="topbar.sync.title" title="实时同步状态">
+          <span id="ws-dot" class="sync-dot"></span>
+          <span id="ws-status" data-i18n="topbar.sync.connecting">连接中</span>
+        </span>
+        <span id="ws-label" class="sr-only">default</span>
+      </div>
+
+      <div class="topbar-right">
+        <input id="file-upload-input" type="file" style="display:none;" />
+        <button id="btn-replay-last" class="ghost-btn" type="button" data-i18n-title="topbar.replay.title" title="重播 AI 操作动画过程">
+          <span class="btn-glyph">▶</span><span data-i18n="topbar.replay">重播过程</span>
+        </button>
+        <button id="btn-toggle-history" class="ghost-btn" type="button" data-i18n-title="topbar.history.title" title="打开分层历史版本线（LayerFS）">
+          <span class="btn-glyph">⎇</span><span data-i18n="topbar.history">版本线</span>
+        </button>
+        <button id="btn-upload" class="ghost-btn" type="button" data-i18n="topbar.import" data-i18n-title="topbar.import.title" title="导入本地文件">导入</button>
+        <button id="btn-export-doc" class="ghost-btn" type="button" data-i18n="topbar.export" data-i18n-title="topbar.export.title" title="导出当前文件">导出</button>
+        <button id="btn-lang-topbar" class="ghost-btn lang-switch-btn" type="button" data-i18n="lang.toggle" data-i18n-title="lang.toggle.title" title="切换为 English">EN</button>
+        <button id="btn-open-settings" class="ghost-btn icon-only" type="button" data-i18n-title="topbar.settings.title" title="AI 模型设置">⚙</button>
+        <button id="btn-toggle-right" class="primary-soft-btn active" type="button" data-i18n-title="topbar.assistant.title" title="展开或收起 AI 助手">
+          <span class="btn-glyph">✦</span><span data-i18n="topbar.assistant">AI 助手</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace-body">
+      <main id="canvas-stage" class="canvas-stage">
+        <!-- 顶部极细导入进度光条 -->
+        <div id="import-top-bar" class="import-top-bar" aria-hidden="true">
+          <div id="import-top-fill" class="import-top-fill"></div>
+        </div>
+
+        <!-- 文件导入与大文档解析加载动画浮层 -->
+        <div id="import-loading-overlay" class="import-loading-overlay" role="status" aria-live="polite">
+          <div class="import-loading-card">
+            <div class="import-spinner-wrap">
+              <svg class="import-spinner-ring" viewBox="0 0 56 56" width="56" height="56">
+                <circle class="import-ring-track" cx="28" cy="28" r="23" fill="none" stroke-width="3.5" />
+                <circle class="import-ring-arc" cx="28" cy="28" r="23" fill="none" stroke-width="3.5" stroke-linecap="round" />
+              </svg>
+              <span id="import-loading-icon" class="import-loading-icon">📄</span>
+            </div>
+            <div id="import-loading-title" class="import-loading-title" data-i18n="import.title">正在高速导入文件…</div>
+            <div id="import-loading-meta" class="import-loading-meta" data-i18n="import.stage.prepare">准备传输</div>
+            <div class="import-progress-track">
+              <div id="import-progress-fill" class="import-progress-fill"></div>
+            </div>
+            <div class="import-progress-foot">
+              <span id="import-stage-text" data-i18n="import.stage.upload">1/3 正在高速上传文件…</span>
+              <span id="import-percent-text" class="tabular-nums">0%</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 轻量结果提示 Toast -->
+        <div id="studio-toast" class="studio-toast" role="status" aria-live="polite"></div>
+
+        <!-- 电影级重播控制条 -->
+        <div id="replay-bar" class="replay-bar" role="status" aria-live="polite">
+          <div class="replay-bar-top">
+            <span class="replay-dot"></span>
+            <span class="replay-step-text" data-i18n="replay.defaultTitle">正在重播 AI 操作过程…</span>
+            <div class="replay-controls">
+              <button type="button" class="replay-ctl-btn" data-replay-action="toggle-pause" data-i18n="replay.pause">⏸ 暂停</button>
+              <button type="button" class="replay-ctl-btn" data-replay-action="speed">1x</button>
+              <button type="button" class="replay-ctl-btn" data-replay-action="stop" data-i18n="replay.stop">✕ 结束</button>
+            </div>
+          </div>
+          <div class="replay-progress-track"><div class="replay-progress-fill"></div></div>
+        </div>
+
+        <!-- 实时与重播共用的 AI Ghost Pointer 漫游指针 + 涟漪脉冲层 -->
+        <div id="agent-ripple" class="agent-ripple" aria-hidden="true"></div>
+        <div id="agent-ghost-pointer" class="agent-ghost-pointer" aria-hidden="true">
+          <div class="ghost-pointer-head">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M5.5 3.2L19.5 11.4L12.6 13.4L9.7 20.1L5.5 3.2Z"></path>
+            </svg>
+          </div>
+          <span class="ghost-pointer-label" data-i18n="replay.pointerDefault">AI 正在操作</span>
+        </div>
+
+        <div id="approval-banner" class="approval-banner"></div>
+        <div id="drop-overlay" class="drop-overlay">
+          <div class="drop-card">
+            <div class="drop-icon">📄</div>
+            <div class="drop-title" data-i18n="drop.title">松开鼠标即可导入文件</div>
+            <div id="drop-sub-hint" class="drop-sub" data-i18n="drop.sub">仅导入与当前应用匹配的文件格式</div>
+          </div>
+        </div>
+
+        <!-- 浮层式 LayerFS 分层 Git 线抽屉 -->
+        <aside id="history-drawer" class="floating-history" data-i18n-aria="history.title" aria-label="分层版本线">
+          <div class="drawer-header">
+            <div>
+              <div class="drawer-title" data-i18n="history.title">分层版本线</div>
+              <div class="drawer-sub" data-i18n="history.sub">类 LayerFS 增量叠层 · 任意节点可分叉、重播与恢复</div>
+            </div>
+            <button id="btn-close-history" class="icon-close" type="button" data-i18n-title="common.close" title="关闭">✕</button>
+          </div>
+
+          <div class="drawer-controls">
+            <div class="branch-row">
+              <label class="mini-label" for="branch-select" data-i18n="history.branchLabel">当前轨道</label>
+              <select id="branch-select" class="soft-select flex-1" data-i18n-title="history.branchTitle" title="切换版本轨道"></select>
+              <button id="btn-new-branch" class="soft-btn" type="button" data-i18n="history.newBranch" data-i18n-title="history.newBranch.title" title="从当前最新层分叉新轨道">+ 新分叉</button>
+            </div>
+            <div class="drawer-actions">
+              <button id="btn-snapshot" class="soft-btn flex-1" type="button" data-i18n="history.saveBase">保存基础层</button>
+              <button id="btn-diff" class="soft-btn" type="button" disabled data-i18n="history.diff" data-i18n-title="history.diff.title" title="勾选两个层后对比差异">对比选中层</button>
+            </div>
+          </div>
+
+          <div id="diff-panel" class="diff-panel"></div>
+          <div id="timeline-list" class="timeline-list"></div>
+        </aside>
+
+        <div id="pdf-app" class="stage-pane"></div>
+        <div id="univer-app" class="stage-pane"></div>
+        <div id="word-app" class="stage-pane"></div>
+        <div id="ppt-app" class="stage-pane"></div>
+      </main>
+
+      <div id="resizer-right" class="resizer"></div>
+
+      <!-- 右侧：独立 AI 办公助手会话栏 -->
+      <aside id="assistant-pane" class="assistant-pane" data-i18n-aria="chat.title" aria-label="AI 办公助手">
+        <div class="assistant-header">
+          <div class="assistant-title-group">
+            <span class="assistant-avatar">✦</span>
+            <div>
+              <div class="assistant-title" data-i18n="chat.title">AI 办公助手</div>
+              <div id="assistant-context-pill" class="assistant-sub" data-i18n="chat.ready">准备就绪</div>
+            </div>
+          </div>
+          <div class="assistant-header-actions">
+            <button id="btn-model-badge" class="model-pill" type="button" data-i18n="chat.configModel" data-i18n-title="chat.configModel.title" title="点击配置模型接口">配置模型</button>
+            <button id="btn-clear-chat" class="icon-ghost" type="button" data-i18n-title="chat.clear.title" title="开启新对话">↺</button>
+          </div>
+        </div>
+
+        <div id="approval-section" class="approval-section">
+          <div class="approval-section-title" data-i18n="chat.pendingTitle">待您确认的操作</div>
+          <div id="approval-list" class="approval-box"></div>
+        </div>
+
+        <div id="chat-messages" class="chat-messages"></div>
+
+        <div class="chat-composer-wrap">
+          <div id="chat-quick-prompts" class="quick-prompts"></div>
+          <div class="chat-composer">
+            <textarea
+              id="chat-input"
+              class="chat-input"
+              rows="2"
+              data-i18n-placeholder="chat.inputPlaceholder"
+              placeholder="直接告诉我你想做什么，例如：帮我分析数据或修改内容…"
+            ></textarea>
+            <button id="btn-send-chat" class="send-btn" type="button" data-i18n-title="chat.send.title" title="发送（Enter）">↑</button>
+          </div>
+          <div class="composer-hint" data-i18n="chat.hint">按 Enter 发送 · 每次 AI 操作自动录制动画并生成新版本层</div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- 模型设置与高级诊断弹窗 -->
+  <div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="settings-modal-title" class="modal-title" data-i18n="settings.title">AI 模型设置</h2>
+          <p class="modal-sub" data-i18n="settings.sub">支持本地 Ollama / LM Studio 或任意兼容 OpenAI 接口的云端模型</p>
+        </div>
+        <button id="btn-close-settings" class="icon-close" type="button" data-i18n-title="common.close" title="关闭">✕</button>
+      </div>
+
+      <div class="preset-row">
+        <button class="preset-chip" type="button" data-preset="ollama" data-i18n="settings.preset.ollama">Ollama 本地</button>
+        <button class="preset-chip" type="button" data-preset="deepseek">DeepSeek</button>
+        <button class="preset-chip" type="button" data-preset="openai">OpenAI</button>
+        <button class="preset-chip" type="button" data-preset="siliconflow" data-i18n="settings.preset.siliconflow">硅基流动</button>
+      </div>
+
+      <div class="form-stack">
+        <label class="field-group">
+          <span class="field-label" data-i18n="settings.baseUrl">接口地址（Base URL）</span>
+          <input id="cfg-base-url" class="field-input" type="text" data-i18n-placeholder="settings.baseUrl.ph" placeholder="例如 http://localhost:11434/v1 或 https://api.deepseek.com/v1" />
+        </label>
+        <label class="field-group">
+          <span class="field-label" data-i18n="settings.apiKey">API Key（本地 Ollama 可留空）</span>
+          <input id="cfg-api-key" class="field-input" type="password" placeholder="sk-..." autocomplete="off" />
+        </label>
+        <label class="field-group">
+          <span class="field-label" data-i18n="settings.model">模型名称（Model）</span>
+          <input id="cfg-model" class="field-input" type="text" data-i18n-placeholder="settings.model.ph" placeholder="例如 qwen2.5:14b / deepseek-chat / gpt-4o" />
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <span id="cfg-status-msg" class="cfg-status" data-i18n="settings.localNote">配置仅保存在当前浏览器本地</span>
+        <div class="modal-footer-btns">
+          <button id="btn-cancel-settings" class="soft-btn" type="button" data-i18n="common.cancel">取消</button>
+          <button id="btn-save-settings" class="primary-btn" type="button" data-i18n="settings.save">保存设置</button>
+        </div>
+      </div>
+
+      <details class="dev-details">
+        <summary data-i18n="settings.devSummary">高级：系统活动记录（仅排查问题时使用）</summary>
+        <div id="trace-list" class="trace-list"></div>
+      </details>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js?v=0.9.0"></script>
+</body>
+</html>
