@@ -5,14 +5,14 @@
   "branch": "codex/loop-v1-release",
   "isolatedPort": 5180,
   "status": "pending",
-  "iteration": 4,
+  "iteration": 5,
   "maxIterations": 18,
   "maxConsecutiveFailures": 3,
   "consecutiveFailures": 0,
   "stalledIterations": 0,
   "lastFailure": null,
   "lastSnapshot": "",
-  "updatedAt": "2026-12-27T12:41:48.3895946Z",
+  "updatedAt": "2026-12-27T12:43:54.9591194Z",
   "milestones": [
     {
       "id": "M1",
@@ -37,7 +37,7 @@
     {
       "id": "M5",
       "title": "Release polish (README.md, README.en.md, CHANGELOG.md, docs/QUICKSTART.md) + headless screenshots",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "M6",

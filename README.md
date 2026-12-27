@@ -43,15 +43,15 @@
 
 ```powershell
 # 启动本地工作台（纯离线，零前端构建）
-dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://localhost:5085
+dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://127.0.0.1:5180
 ```
 
 打开浏览器访问：
-- **独立应用启动台**：`http://localhost:5085/`（右上角支持一键切换 `EN / 中文`）
-- **智办表格**：`http://localhost:5085/?app=excel`
-- **智办文档**：`http://localhost:5085/?app=word`
-- **智办 PDF**：`http://localhost:5085/?app=pdf`
-- **智办演示**：`http://localhost:5085/?app=ppt`
+- **独立应用启动台**：`http://127.0.0.1:5180/`（右上角支持一键切换 `EN / 中文`）
+- **智办表格**：`http://127.0.0.1:5180/?app=excel`
+- **智办文档**：`http://127.0.0.1:5180/?app=word`
+- **智办 PDF**：`http://127.0.0.1:5180/?app=pdf`
+- **智办演示**：`http://127.0.0.1:5180/?app=ppt`
 
 点击右上角 **⚙ 模型设置** 填入任意 OpenAI 兼容接口（本地 Ollama / DeepSeek / OpenAI / 硅基流动等）即可开始对话，配置仅保存在本地浏览器。
 
@@ -64,10 +64,10 @@ dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://localhost:
 ```json
 {
   "mcpServers": {
-    "office-excel": { "url": "http://localhost:5085/mcp/excel" },
-    "office-word":  { "url": "http://localhost:5085/mcp/word" },
-    "office-pdf":   { "url": "http://localhost:5085/mcp/pdf" },
-    "office-ppt":   { "url": "http://localhost:5085/mcp/ppt" }
+    "office-excel": { "url": "http://127.0.0.1:5180/mcp/excel" },
+    "office-word":  { "url": "http://127.0.0.1:5180/mcp/word" },
+    "office-pdf":   { "url": "http://127.0.0.1:5180/mcp/pdf" },
+    "office-ppt":   { "url": "http://127.0.0.1:5180/mcp/ppt" }
   }
 }
 ```
@@ -79,10 +79,11 @@ dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://localhost:
 ## 自动化测试 / Verification
 
 ```powershell
-# 运行全部 28 项 xUnit 单元测试（Core / Word / PDF / PPT / 安全加固 / 增量 MCP Phase 1）
+# 运行全部 33 项 xUnit 单元测试（Core / Word / PDF / PPT / 安全加固 / 增量 MCP Phase 1）
 dotnet test OfficeAgentStudio.sln --nologo
 ```
 
 ## License
 
 MIT
+
