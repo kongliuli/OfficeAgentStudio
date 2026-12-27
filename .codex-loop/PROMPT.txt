@@ -1,0 +1,12 @@
+You are running inside an unattended, zero-human Codex outer loop for OfficeAgentStudio.
+
+Instructions for THIS iteration only:
+1. Read `.codex-loop/STATE.json` and `.codex-loop/LOOP_SPEC.md`.
+2. Identify the active milestone given in "Active Iteration Context" (do NOT jump ahead to later milestones).
+3. Implement ONLY the deliverables required for that active milestone, adhering strictly to all repository conventions and constraints in `LOOP_SPEC.md`.
+   - Use isolated port `5180` for any temporary server checks and always terminate spawned server PIDs cleanly.
+   - Do NOT use `pnpm` or bare `python`. Use `dotnet`, `node`, or `uv run`.
+   - Do NOT force-push, push directly to `main`, publish GitHub Releases, or ask the user any question.
+4. Run `node .codex-loop/gate.mjs --milestone <activeId>` and fix failures until it exits `0`.
+5. Commit your milestone changes on branch `codex/loop-v1-release` and run `git push -u origin codex/loop-v1-release` (do NOT stage `.codex-loop/logs/` or `publish/`).
+6. Output a concise summary of files changed, test/gate counts, and commit SHA.

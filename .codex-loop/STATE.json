@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0",
+  "project": "OfficeAgentStudio",
+  "repoPath": "V:\\ws\\active\\suites\\suite-office-agent\\OfficeAgentStudio",
+  "branch": "codex/loop-v1-release",
+  "isolatedPort": 5180,
+  "status": "pending",
+  "iteration": 1,
+  "maxIterations": 18,
+  "maxConsecutiveFailures": 3,
+  "consecutiveFailures": 0,
+  "stalledIterations": 0,
+  "lastFailure": null,
+  "lastSnapshot": "",
+  "updatedAt": "2026-12-27T12:31:08.5270307Z",
+  "milestones": [
+    {
+      "id": "M1",
+      "title": "Baseline verification, branch setup (codex/loop-v1-release), security audit & V05SecurityTests.cs",
+      "status": "done"
+    },
+    {
+      "id": "M2",
+      "title": "Deterministic complex Office stress fixtures (xlsx/docx/pdf/pptx) + round-trip & rollback xUnit tests",
+      "status": "pending"
+    },
+    {
+      "id": "M3",
+      "title": "All 24 MCP tools contract + SEP-2322 adversarial tests across --stdio and HTTP /mcp",
+      "status": "pending"
+    },
+    {
+      "id": "M4",
+      "title": "Portable publish hardening (publish-local.ps1) + Studio.Host.exe smoke test on port 5180",
+      "status": "pending"
+    },
+    {
+      "id": "M5",
+      "title": "Release polish (README.md, README.en.md, CHANGELOG.md, docs/QUICKSTART.md) + headless screenshots",
+      "status": "pending"
+    },
+    {
+      "id": "M6",
+      "title": "Full regression gate + HANDOFF_RELEASE.md (1-click push & GitHub Release commands)",
+      "status": "pending"
+    }
+  ]
+}
