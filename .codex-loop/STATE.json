@@ -5,14 +5,14 @@
   "branch": "codex/loop-v1-release",
   "isolatedPort": 5180,
   "status": "pending",
-  "iteration": 5,
+  "iteration": 6,
   "maxIterations": 18,
   "maxConsecutiveFailures": 3,
   "consecutiveFailures": 0,
   "stalledIterations": 0,
   "lastFailure": null,
   "lastSnapshot": "",
-  "updatedAt": "2026-12-27T12:43:54.9591194Z",
+  "updatedAt": "2026-12-27T12:44:45.6383173Z",
   "milestones": [
     {
       "id": "M1",
@@ -42,7 +42,7 @@
     {
       "id": "M6",
       "title": "Full regression gate + HANDOFF_RELEASE.md (1-click push & GitHub Release commands)",
-      "status": "pending"
+      "status": "done"
     }
   ]
 }
