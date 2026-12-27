@@ -5,14 +5,14 @@
   "branch": "codex/loop-v1-release",
   "isolatedPort": 5180,
   "status": "pending",
-  "iteration": 2,
+  "iteration": 3,
   "maxIterations": 18,
   "maxConsecutiveFailures": 3,
   "consecutiveFailures": 0,
   "stalledIterations": 0,
   "lastFailure": null,
   "lastSnapshot": "",
-  "updatedAt": "2026-12-27T12:33:03.8821987Z",
+  "updatedAt": "2026-12-27T12:38:10.7652696Z",
   "milestones": [
     {
       "id": "M1",
@@ -27,7 +27,7 @@
     {
       "id": "M3",
       "title": "All 24 MCP tools contract + SEP-2322 adversarial tests across --stdio and HTTP /mcp",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "M4",

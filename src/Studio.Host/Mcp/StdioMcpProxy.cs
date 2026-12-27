@@ -140,6 +140,9 @@ public sealed class StdioMcpProxy : IDisposable
         {
             using var httpReq = new HttpRequestMessage(HttpMethod.Post, _mcpEndpoint);
             httpReq.Headers.TryAddWithoutValidation("Mcp-Protocol-Version", ProtocolVersion);
+            // Preserve the legacy method discriminator expected by the local HTTP bridge.
+            // Streamable HTTP clients still receive the full JSON-RPC envelope below.
+            httpReq.Headers.TryAddWithoutValidation("Mcp-Method", method);
 
             var currentSession = _sessionId;
             if (!string.IsNullOrWhiteSpace(currentSession))
