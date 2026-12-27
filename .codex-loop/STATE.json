@@ -5,14 +5,14 @@
   "branch": "codex/loop-v1-release",
   "isolatedPort": 5180,
   "status": "pending",
-  "iteration": 1,
+  "iteration": 2,
   "maxIterations": 18,
   "maxConsecutiveFailures": 3,
   "consecutiveFailures": 0,
   "stalledIterations": 0,
   "lastFailure": null,
   "lastSnapshot": "",
-  "updatedAt": "2026-12-27T12:31:08.5270307Z",
+  "updatedAt": "2026-12-27T12:33:03.8821987Z",
   "milestones": [
     {
       "id": "M1",
@@ -22,7 +22,7 @@
     {
       "id": "M2",
       "title": "Deterministic complex Office stress fixtures (xlsx/docx/pdf/pptx) + round-trip & rollback xUnit tests",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "M3",
