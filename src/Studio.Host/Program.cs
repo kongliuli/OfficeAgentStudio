@@ -96,6 +96,7 @@ app.Use(async (ctx, next) =>
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.MapFallbackToFile("index.html");
 app.UseWebSockets();
 
 app.MapMcp("/mcp");
