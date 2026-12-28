@@ -23,6 +23,11 @@
   z-index: 1210;
 }
 
+.skills-backdrop[hidden],
+.skills-drawer[hidden] {
+  display: none;
+}
+
 .skills-header {
   display: flex;
   align-items: center;
