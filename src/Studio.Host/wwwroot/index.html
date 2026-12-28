@@ -6,7 +6,10 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self';" />
   <title data-i18n="site.title">智办套件 · Office Agent Studio</title>
   <link rel="stylesheet" href="./vendor/univer-sheets-core.css" />
-  <link rel="stylesheet" href="./styles/studio.css?v=0.9.0" />
+  <link rel="stylesheet" href="./styles/studio.css?v=2.0.0" />
+  <link rel="stylesheet" href="./styles/skills.css?v=2.0.0" />
+  <link rel="stylesheet" href="./styles/ppt-deep.css?v=2.0.0" />
+  <link rel="stylesheet" href="./styles/pdf-deep.css?v=2.0.0" />
 </head>
 <body>
   <!-- 独立应用启动台（默认无关联，各自独立进入） -->
@@ -86,6 +89,18 @@
 
       <div class="topbar-right">
         <input id="file-upload-input" type="file" style="display:none;" />
+        <button id="btn-toggle-skills" class="ghost-btn" type="button" data-i18n-title="topbar.skills.title" title="打开 Agent 技能库">
+          <span class="btn-glyph">⚡</span><span data-i18n="topbar.skills">技能</span>
+        </button>
+        <button id="btn-toggle-cursors" class="ghost-btn cursor-toggle-btn" type="button" data-i18n-title="cursors.toggleTitle" title="查看活跃多光标">
+          <span class="cursor-dot-stack" aria-hidden="true">
+            <span style="background:#4f46e5;"></span>
+            <span style="background:#059669;"></span>
+            <span style="background:#d97706;"></span>
+          </span>
+          <span data-i18n="cursors.toggleLabel">光标</span>
+          <span id="cursor-count-badge" class="cursor-count-badge">0</span>
+        </button>
         <button id="btn-replay-last" class="ghost-btn" type="button" data-i18n-title="topbar.replay.title" title="重播 AI 操作动画过程">
           <span class="btn-glyph">▶</span><span data-i18n="topbar.replay">重播过程</span>
         </button>
@@ -148,6 +163,9 @@
           <div class="replay-progress-track"><div class="replay-progress-fill"></div></div>
         </div>
 
+        <!-- 实时多光标叠加层（含选区框高亮、依赖追踪框与多 Agent 光标） -->
+        <div id="agent-cursors-layer" class="agent-cursors-layer" aria-hidden="true"></div>
+
         <!-- 实时与重播共用的 AI Ghost Pointer 漫游指针 + 涟漪脉冲层 -->
         <div id="agent-ripple" class="agent-ripple" aria-hidden="true"></div>
         <div id="agent-ghost-pointer" class="agent-ghost-pointer" aria-hidden="true">
@@ -158,6 +176,28 @@
           </div>
           <span class="ghost-pointer-label" data-i18n="replay.pointerDefault">AI 正在操作</span>
         </div>
+
+        <!-- 浮层式多光标 Presence 查看与跟随面板 -->
+        <aside id="cursor-presence-panel" class="cursor-presence-panel" data-i18n-aria="cursors.panelTitle" aria-label="实时多光标">
+          <div class="cursor-panel-header">
+            <div>
+              <div class="cursor-panel-title">
+                <span data-i18n="cursors.panelTitle">实时多光标</span>
+                <span id="cursor-panel-count" class="cursor-panel-count">0</span>
+              </div>
+              <div class="cursor-panel-sub" data-i18n="cursors.panelSub">并发 Agent 选区高亮与跟随</div>
+            </div>
+            <div class="cursor-panel-header-actions">
+              <button id="btn-cursor-visibility" class="soft-btn cursor-mini-btn" type="button" data-i18n="cursors.hide">隐藏</button>
+              <button id="btn-close-cursors" class="icon-close" type="button" data-i18n-title="common.close" title="关闭">✕</button>
+            </div>
+          </div>
+          <div class="cursor-panel-toolbar">
+            <button id="btn-cursor-demo" class="soft-btn flex-1" type="button" data-i18n="cursors.demo">多光标演示</button>
+            <button id="btn-cursor-clear" class="soft-btn" type="button" data-i18n="cursors.clear">清除全部</button>
+          </div>
+          <div id="cursor-presence-list" class="cursor-presence-list"></div>
+        </aside>
 
         <div id="approval-banner" class="approval-banner"></div>
         <div id="drop-overlay" class="drop-overlay">
@@ -291,6 +331,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=0.9.0"></script>
+  <script type="module" src="./app.js?v=2.0.0"></script>
 </body>
 </html>

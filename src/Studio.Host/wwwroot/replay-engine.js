@@ -1,10 +1,28 @@
 // src/Studio.Host/wwwroot/replay-engine.js
-// Agent Ghost Pointer 动画层 + 录制与可倍速重播引擎
-import { t } from './i18n.js?v=0.9.0';
+// Unified Multi-Cursor Presence Engine + Agent Ghost Pointer + Step Replay Engine
+import { t } from './i18n.js?v=2.0.0';
 
-function parseA1ToGrid(anchor) {
-  if (!anchor || typeof anchor !== 'string') return null;
-  const m = /([A-Za-z]{1,3})([1-9][0-9]*)/.exec(anchor.trim());
+const CURSOR_PALETTE = [
+  '#4F46E5', '#059669', '#D97706', '#DC2626',
+  '#0284C7', '#7C3AED', '#DB2777', '#0D9488'
+];
+
+function resolveCursorColor(cursorId, preferredColor) {
+  if (typeof preferredColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(preferredColor.trim())) {
+    return preferredColor.trim().toUpperCase();
+  }
+  const key = String(cursorId || 'agent:primary').toLowerCase();
+  let hash = 2166136261 >>> 0;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return CURSOR_PALETTE[hash % CURSOR_PALETTE.length];
+}
+
+function parseA1Cell(a1) {
+  if (!a1 || typeof a1 !== 'string') return null;
+  const m = /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]*)$/.exec(a1.trim());
   if (!m) return null;
   let col = 0;
   for (const ch of m[1].toUpperCase()) {
@@ -13,12 +31,57 @@ function parseA1ToGrid(anchor) {
   return { row: parseInt(m[2], 10) - 1, col: col - 1 };
 }
 
+function parseA1Range(anchor) {
+  if (!anchor || typeof anchor !== 'string') return null;
+  // Strip optional sheet prefix like Sheet1!A1:D5
+  const bangIdx = anchor.lastIndexOf('!');
+  const raw = (bangIdx >= 0 ? anchor.slice(bangIdx + 1) : anchor).trim();
+  const match = /([A-Za-z]{1,3}[1-9][0-9]*)(?:\s*:\s*([A-Za-z]{1,3}[1-9][0-9]*))?/.exec(raw);
+  if (!match) return null;
+  const start = parseA1Cell(match[1]);
+  if (!start) return null;
+  const end = match[2] ? parseA1Cell(match[2]) : start;
+  if (!end) return null;
+  return {
+    startRow: Math.min(start.row, end.row),
+    endRow: Math.max(start.row, end.row),
+    startCol: Math.min(start.col, end.col),
+    endCol: Math.max(start.col, end.col)
+  };
+}
+
+function parseA1ToGrid(anchor) {
+  const r = parseA1Range(anchor);
+  if (!r) return null;
+  return { row: r.startRow, col: r.startCol };
+}
+
+function hexToRgba(hex, alpha) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '#4F46E5');
+  if (!m) return `rgba(79, 70, 229, ${alpha})`;
+  return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
+}
+
 export class AgentMotionReplayEngine {
-  constructor({ stageEl, pointerEl, rippleEl, replayBarEl, appKind }) {
+  constructor({
+    stageEl,
+    pointerEl,
+    rippleEl,
+    replayBarEl,
+    cursorsLayerEl = null,
+    getWorkbookSnapshot = null,
+    getActiveSheetName = null,
+    onCursorsUpdated = null,
+    appKind
+  }) {
     this.stageEl = stageEl;
     this.pointerEl = pointerEl;
     this.rippleEl = rippleEl;
     this.replayBarEl = replayBarEl;
+    this.cursorsLayerEl = cursorsLayerEl;
+    this.getWorkbookSnapshot = getWorkbookSnapshot;
+    this.getActiveSheetName = getActiveSheetName;
+    this.onCursorsUpdated = onCursorsUpdated;
     this.appKind = appKind;
 
     this.recordedFrames = [];
@@ -27,6 +90,13 @@ export class AgentMotionReplayEngine {
     this.speed = 1.0;
     this._playToken = 0;
     this._hideTimer = null;
+
+    this.overlayVisible = true;
+    this.cursors = new Map();
+    this._relatedBoxes = [];
+    this._relatedTimer = null;
+    this._demoToken = 0;
+    this._pruneTimer = setInterval(() => this._pruneExpiredCursors(), 1000);
 
     this._bindReplayBarControls();
   }
@@ -56,12 +126,16 @@ export class AgentMotionReplayEngine {
       label: frame.label || 'AI 正在处理',
       phase: frame.phase || 'executing',
       anchor: frame.anchor || '',
+      cursorId: frame.cursorId || 'agent:primary',
+      agentName: frame.agentName || '',
+      color: frame.color || '',
+      sheetName: frame.sheetName || null,
       row: frame.row,
       col: frame.col,
       commitId: frame.commitId || null,
       timestamp: Date.now()
     });
-    if (this.recordedFrames.length > 60) {
+    if (this.recordedFrames.length > 80) {
       this.recordedFrames.shift();
     }
   }
@@ -70,66 +144,435 @@ export class AgentMotionReplayEngine {
     return this.recordedFrames.slice(-limit);
   }
 
-  resolveStagePoint(frame) {
+  _getExcelSheetGeometry(sheetName) {
+    const snap = typeof this.getWorkbookSnapshot === 'function' ? this.getWorkbookSnapshot() : null;
+    const sheets = Object.values(snap?.sheets ?? {});
+    const target = sheetName
+      ? sheets.find((s) => s.name === sheetName)
+      : sheets.find((s) => s.name === (this.getActiveSheetName?.() ?? '')) ?? sheets[0];
+    const colData = target?.columnData ?? {};
+    const rowData = target?.rowData ?? {};
+    const defaultColW = target?.defaultColumnWidth || 88;
+    const defaultRowH = target?.defaultRowHeight || 24;
+    return { colData, rowData, defaultColW, defaultRowH };
+  }
+
+  resolveStageRect(frame) {
     const rect = this.stageEl.getBoundingClientRect();
     const w = Math.max(320, rect.width);
     const h = Math.max(240, rect.height);
 
-    // 1. Try Word block DOM match
+    // 1. Word block DOM match
     if (this.appKind === 'word' && frame.anchor) {
       const block = this.stageEl.querySelector(`[data-block-id="${CSS.escape(frame.anchor)}"]`);
       if (block) {
         const br = block.getBoundingClientRect();
-        return { x: br.left - rect.left + Math.min(180, br.width * 0.4), y: br.top - rect.top + br.height * 0.5 };
+        return {
+          x: Math.max(8, br.left - rect.left),
+          y: Math.max(8, br.top - rect.top),
+          width: Math.max(60, br.width),
+          height: Math.max(24, br.height),
+          pointerX: br.left - rect.left + Math.min(180, br.width * 0.4),
+          pointerY: br.top - rect.top + br.height * 0.5
+        };
       }
     }
 
-    // 2. Try PPT shape DOM match
+    // 2. PPT shape DOM match
     if (this.appKind === 'ppt' && frame.anchor) {
       const shape = this.stageEl.querySelector(`[data-shape-id="${CSS.escape(frame.anchor)}"]`);
       if (shape) {
         const sr = shape.getBoundingClientRect();
-        return { x: sr.left - rect.left + sr.width * 0.5, y: sr.top - rect.top + sr.height * 0.5 };
+        return {
+          x: Math.max(8, sr.left - rect.left),
+          y: Math.max(8, sr.top - rect.top),
+          width: Math.max(40, sr.width),
+          height: Math.max(24, sr.height),
+          pointerX: sr.left - rect.left + sr.width * 0.5,
+          pointerY: sr.top - rect.top + sr.height * 0.5
+        };
       }
     }
 
-    // 3. Excel A1 coordinate projection inside Univer canvas
+    // 3. Excel A1 / range projection inside Univer canvas using sheet columnData/rowData
     if (this.appKind === 'excel') {
-      const pos = (typeof frame.row === 'number' && typeof frame.col === 'number')
-        ? { row: frame.row, col: frame.col }
-        : parseA1ToGrid(frame.anchor);
-      if (pos) {
-        const x = Math.min(w - 110, 95 + pos.col * 98);
-        const y = Math.min(h - 90, 148 + pos.row * 26);
-        return { x, y };
+      const parsedRange = parseA1Range(frame.anchor || frame.range_a1) ||
+        ((typeof frame.row === 'number' && typeof frame.col === 'number')
+          ? { startRow: frame.row, endRow: frame.row, startCol: frame.col, endCol: frame.col }
+          : null);
+
+      if (parsedRange) {
+        const { colData, rowData, defaultColW, defaultRowH } = this._getExcelSheetGeometry(frame.sheetName);
+        // Empirical Univer toolbar + formula bar + column/row header offsets
+        const originX = 46;
+        const originY = 126;
+
+        let x = originX;
+        for (let c = 0; c < parsedRange.startCol; c++) {
+          x += Number(colData[String(c)]?.w) || defaultColW;
+        }
+        let width = 0;
+        for (let c = parsedRange.startCol; c <= parsedRange.endCol; c++) {
+          width += Number(colData[String(c)]?.w) || defaultColW;
+        }
+
+        let y = originY;
+        for (let r = 0; r < parsedRange.startRow; r++) {
+          y += Number(rowData[String(r)]?.h) || defaultRowH;
+        }
+        let height = 0;
+        for (let r = parsedRange.startRow; r <= parsedRange.endRow; r++) {
+          height += Number(rowData[String(r)]?.h) || defaultRowH;
+        }
+
+        const clampedX = Math.max(12, Math.min(w - 60, x));
+        const clampedY = Math.max(48, Math.min(h - 56, y));
+        const clampedW = Math.max(36, Math.min(w - clampedX - 12, width));
+        const clampedH = Math.max(20, Math.min(h - clampedY - 24, height));
+
+        return {
+          x: clampedX,
+          y: clampedY,
+          width: clampedW,
+          height: clampedH,
+          pointerX: Math.min(w - 110, clampedX + Math.min(clampedW, 120) * 0.65),
+          pointerY: Math.min(h - 70, clampedY + Math.min(clampedH, 48) * 0.65)
+        };
       }
     }
 
-    // 4. Fallback organic coordinates based on anchor hash or step
+    // 4. Fallback organic coordinates
     const seed = String(frame.anchor || frame.label || '0').split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    const x = Math.round(w * (0.24 + ((seed % 50) / 100)));
-    const y = Math.round(h * (0.26 + (((seed * 7) % 44) / 100)));
-    return { x, y };
+    const px = Math.round(w * (0.24 + ((seed % 50) / 100)));
+    const py = Math.round(h * (0.26 + (((seed * 7) % 44) / 100)));
+    return { x: px - 36, y: py - 12, width: 88, height: 26, pointerX: px, pointerY: py };
   }
 
-  animateLivePointer({ visible, phase = 'executing', label = '', anchor = '', row, col }) {
-    if (!this.pointerEl) return;
-    if (this._hideTimer) {
-      clearTimeout(this._hideTimer);
-      this._hideTimer = null;
+  resolveStagePoint(frame) {
+    const r = this.resolveStageRect(frame);
+    return { x: r.pointerX, y: r.pointerY };
+  }
+
+  setOverlayVisible(visible) {
+    this.overlayVisible = Boolean(visible);
+    if (this.cursorsLayerEl) {
+      this.cursorsLayerEl.classList.toggle('is-hidden', !this.overlayVisible);
+    }
+    this._notifyCursorsUpdated();
+  }
+
+  refreshCursorPositions() {
+    const activeSheet = this.getActiveSheetName?.() ?? null;
+    for (const entry of this.cursors.values()) {
+      this._renderCursorEntry(entry, activeSheet, false);
+    }
+  }
+
+  _notifyCursorsUpdated() {
+    if (typeof this.onCursorsUpdated === 'function') {
+      this.onCursorsUpdated(this.getActiveCursors(), this.overlayVisible);
+    }
+  }
+
+  getActiveCursors() {
+    const now = Date.now();
+    return [...this.cursors.values()]
+      .filter((c) => c.expiresAt > now)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((c) => ({
+        cursorId: c.cursorId,
+        agentName: c.agentName,
+        color: c.color,
+        sheetName: c.sheetName,
+        anchor: c.anchor,
+        phase: c.phase,
+        statusLabel: c.statusLabel,
+        updatedAt: c.updatedAt,
+        expiresAt: c.expiresAt
+      }));
+  }
+
+  upsertCursor(evt) {
+    if (!evt) return;
+    const cursorId = String(evt.cursorId || evt.cursor_id || 'agent:primary').trim();
+    if (evt.visible === false) {
+      this.removeCursor(cursorId);
+      return;
     }
 
+    const now = Date.now();
+    const ttlMs = Math.max(1000, Math.min(120000, Number(evt.ttlMs ?? evt.ttl_ms ?? 25000)));
+    const anchor = evt.anchor || evt.range_a1 || 'A1';
+    const phase = evt.phase || 'reading';
+    const agentName = evt.agentName || evt.agent_name || (cursorId === 'agent:primary' ? 'AI 助手' : cursorId);
+    const statusLabel = evt.statusLabel || evt.status_label || evt.label || agentName;
+    const color = resolveCursorColor(cursorId, evt.color);
+    const sheetName = evt.sheetName || evt.sheet_name || this.getActiveSheetName?.() || null;
+
+    let entry = this.cursors.get(cursorId);
+    const isNew = !entry;
+    if (!entry) {
+      entry = {
+        cursorId,
+        agentName,
+        color,
+        sheetName,
+        anchor,
+        phase,
+        statusLabel,
+        updatedAt: now,
+        expiresAt: now + ttlMs,
+        el: null,
+        boxEl: null,
+        rippleEl: null
+      };
+      this.cursors.set(cursorId, entry);
+      if (this.cursorsLayerEl) {
+        this._mountCursorDom(entry);
+      }
+    } else {
+      entry.agentName = agentName;
+      entry.color = color;
+      entry.sheetName = sheetName;
+      entry.anchor = anchor;
+      entry.phase = phase;
+      entry.statusLabel = statusLabel;
+      entry.updatedAt = now;
+      entry.expiresAt = now + ttlMs;
+    }
+
+    const activeSheet = this.getActiveSheetName?.() ?? null;
+    this._renderCursorEntry(entry, activeSheet, true);
+
+    if (Array.isArray(evt.related_anchors) && evt.related_anchors.length > 0) {
+      this._renderRelatedAnchors(evt.related_anchors, sheetName, color);
+    }
+
+    if (isNew || true) {
+      this._notifyCursorsUpdated();
+    }
+  }
+
+  _mountCursorDom(entry) {
+    const boxEl = document.createElement('div');
+    boxEl.className = 'agent-selection-box';
+    const badgeEl = document.createElement('span');
+    badgeEl.className = 'agent-selection-badge';
+    boxEl.appendChild(badgeEl);
+
+    const rippleEl = document.createElement('div');
+    rippleEl.className = 'agent-cursor-ripple';
+
+    const el = document.createElement('div');
+    el.className = 'agent-cursor-node';
+    el.innerHTML = `
+      <div class="agent-cursor-head">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor">
+          <path d="M5.5 3.2L19.5 11.4L12.6 13.4L9.7 20.1L5.5 3.2Z"></path>
+        </svg>
+      </div>
+      <div class="agent-cursor-pill">
+        <span class="agent-cursor-name"></span>
+        <span class="agent-cursor-status"></span>
+      </div>
+    `;
+
+    entry.boxEl = boxEl;
+    entry.rippleEl = rippleEl;
+    entry.el = el;
+
+    this.cursorsLayerEl.appendChild(boxEl);
+    this.cursorsLayerEl.appendChild(rippleEl);
+    this.cursorsLayerEl.appendChild(el);
+  }
+
+  _renderCursorEntry(entry, activeSheet, triggerRipple) {
+    if (!entry.el || !entry.boxEl) return;
+    const otherSheet = Boolean(
+      this.appKind === 'excel' &&
+      entry.sheetName &&
+      activeSheet &&
+      entry.sheetName !== activeSheet
+    );
+
+    entry.el.style.setProperty('--cursor-color', entry.color);
+    entry.boxEl.style.setProperty('--cursor-color', entry.color);
+    entry.boxEl.style.setProperty('--cursor-bg', hexToRgba(entry.color, 0.11));
+    entry.rippleEl.style.setProperty('--cursor-color', entry.color);
+
+    entry.el.dataset.phase = entry.phase;
+    entry.boxEl.dataset.phase = entry.phase;
+
+    const nameEl = entry.el.querySelector('.agent-cursor-name');
+    const statusEl = entry.el.querySelector('.agent-cursor-status');
+    const badgeEl = entry.boxEl.querySelector('.agent-selection-badge');
+    if (nameEl) nameEl.textContent = entry.agentName;
+    if (statusEl) {
+      statusEl.textContent = entry.statusLabel && entry.statusLabel !== entry.agentName
+        ? entry.statusLabel
+        : '';
+      statusEl.style.display = statusEl.textContent ? 'inline' : 'none';
+    }
+    if (badgeEl) badgeEl.textContent = `${entry.agentName} · ${entry.anchor}`;
+
+    if (otherSheet) {
+      entry.el.classList.remove('visible');
+      entry.boxEl.classList.remove('visible');
+      return;
+    }
+
+    const r = this.resolveStageRect({ anchor: entry.anchor, sheetName: entry.sheetName, label: entry.statusLabel });
+    entry.boxEl.style.transform = `translate3d(${Math.round(r.x)}px, ${Math.round(r.y)}px, 0)`;
+    entry.boxEl.style.width = `${Math.round(r.width)}px`;
+    entry.boxEl.style.height = `${Math.round(r.height)}px`;
+    entry.boxEl.classList.add('visible');
+
+    entry.el.style.transform = `translate3d(${Math.round(r.pointerX)}px, ${Math.round(r.pointerY)}px, 0)`;
+    entry.el.classList.add('visible');
+
+    if (triggerRipple && entry.rippleEl) {
+      entry.rippleEl.style.left = `${Math.round(r.pointerX)}px`;
+      entry.rippleEl.style.top = `${Math.round(r.pointerY)}px`;
+      entry.rippleEl.classList.remove('pop');
+      void entry.rippleEl.offsetWidth;
+      entry.rippleEl.classList.add('pop');
+    }
+  }
+
+  _renderRelatedAnchors(anchors, sheetName, color) {
+    if (!this.cursorsLayerEl) return;
+    this._clearRelatedAnchors();
+    const activeSheet = this.getActiveSheetName?.() ?? null;
+    for (const raw of anchors.slice(0, 16)) {
+      const bangIdx = String(raw).indexOf('!');
+      const refSheet = bangIdx >= 0 ? String(raw).slice(0, bangIdx) : sheetName;
+      if (this.appKind === 'excel' && refSheet && activeSheet && refSheet !== activeSheet) continue;
+      const r = this.resolveStageRect({ anchor: raw, sheetName: refSheet });
+      const el = document.createElement('div');
+      el.className = 'agent-related-box';
+      el.style.setProperty('--cursor-color', color || '#0284C7');
+      el.style.transform = `translate3d(${Math.round(r.x)}px, ${Math.round(r.y)}px, 0)`;
+      el.style.width = `${Math.round(r.width)}px`;
+      el.style.height = `${Math.round(r.height)}px`;
+      this.cursorsLayerEl.appendChild(el);
+      this._relatedBoxes.push(el);
+    }
+    this._relatedTimer = setTimeout(() => this._clearRelatedAnchors(), 8000);
+  }
+
+  _clearRelatedAnchors() {
+    if (this._relatedTimer) {
+      clearTimeout(this._relatedTimer);
+      this._relatedTimer = null;
+    }
+    for (const el of this._relatedBoxes) {
+      el.remove();
+    }
+    this._relatedBoxes = [];
+  }
+
+  removeCursor(cursorId) {
+    const entry = this.cursors.get(cursorId);
+    if (!entry) return;
+    if (entry.el) entry.el.remove();
+    if (entry.boxEl) entry.boxEl.remove();
+    if (entry.rippleEl) entry.rippleEl.remove();
+    this.cursors.delete(cursorId);
+    this._notifyCursorsUpdated();
+  }
+
+  clearAllCursors() {
+    this._demoToken++;
+    for (const id of [...this.cursors.keys()]) {
+      this.removeCursor(id);
+    }
+    this._clearRelatedAnchors();
+    if (this.pointerEl) this.pointerEl.classList.remove('visible');
+    this._notifyCursorsUpdated();
+  }
+
+  syncCursors(cursorList) {
+    const list = Array.isArray(cursorList) ? cursorList : [];
+    const incomingIds = new Set();
+    const now = Date.now();
+    for (const item of list) {
+      const id = String(item.cursorId || item.cursor_id || '').trim();
+      if (!id) continue;
+      incomingIds.add(id);
+      const exp = item.expiresAtUtc ? Date.parse(item.expiresAtUtc) : (now + 25000);
+      const ttlMs = Math.max(1500, exp - now);
+      this.upsertCursor({
+        visible: true,
+        cursorId: id,
+        agentName: item.agentName || item.agent_name,
+        color: item.color,
+        sheetName: item.sheetName || item.sheet_name,
+        anchor: item.anchor || 'A1',
+        phase: item.phase || 'reading',
+        statusLabel: item.statusLabel || item.status_label,
+        ttlMs
+      });
+    }
+    // Remove cursors that were cleared on server (keep local replay cursor if actively replaying)
+    for (const existingId of [...this.cursors.keys()]) {
+      if (!incomingIds.has(existingId) && !existingId.startsWith('replay:')) {
+        this.removeCursor(existingId);
+      }
+    }
+    this._notifyCursorsUpdated();
+  }
+
+  _pruneExpiredCursors() {
+    const now = Date.now();
+    let changed = false;
+    for (const [id, entry] of [...this.cursors.entries()]) {
+      if (entry.expiresAt <= now) {
+        if (entry.el) entry.el.remove();
+        if (entry.boxEl) entry.boxEl.remove();
+        if (entry.rippleEl) entry.rippleEl.remove();
+        this.cursors.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) this._notifyCursorsUpdated();
+  }
+
+  animateLivePointer(evt) {
+    const { visible, phase = 'executing', label = '', anchor = '', row, col, cursorId, agentName, color, sheetName, related_anchors } = evt || {};
     if (!visible) {
+      if (cursorId && this.cursorsLayerEl) {
+        setTimeout(() => {
+          if (!this.isPlaying) this.removeCursor(cursorId);
+        }, 900);
+      }
+      if (this._hideTimer) clearTimeout(this._hideTimer);
       this._hideTimer = setTimeout(() => {
-        if (!this.isPlaying) {
+        if (!this.isPlaying && this.pointerEl) {
           this.pointerEl.classList.remove('visible');
         }
       }, 900);
       return;
     }
 
-    this.recordFrame({ phase, label, anchor, row, col });
-    const pt = this.resolveStagePoint({ anchor, label, row, col });
+    this.recordFrame({ phase, label, anchor, row, col, cursorId, agentName, color, sheetName });
+
+    if (this.cursorsLayerEl) {
+      this.upsertCursor({
+        visible: true,
+        cursorId: cursorId || 'agent:primary',
+        agentName: agentName || undefined,
+        color: color || undefined,
+        sheetName: sheetName || undefined,
+        phase,
+        label,
+        anchor: anchor || (typeof row === 'number' && typeof col === 'number' ? undefined : 'A1'),
+        related_anchors
+      });
+      return;
+    }
+
+    // Legacy single-pointer fallback
+    const pt = this.resolveStagePoint({ anchor, label, row, col, sheetName });
     this._movePointerTo(pt.x, pt.y, phase, label);
     this._triggerRipple(pt.x, pt.y, phase);
   }
@@ -149,7 +592,6 @@ export class AgentMotionReplayEngine {
     this.rippleEl.style.left = `${Math.round(x)}px`;
     this.rippleEl.style.top = `${Math.round(y)}px`;
     this.rippleEl.classList.remove('pop');
-    // Force reflow to restart CSS keyframe animation
     void this.rippleEl.offsetWidth;
     this.rippleEl.classList.add('pop');
   }
@@ -166,17 +608,13 @@ export class AgentMotionReplayEngine {
     this._currentStep = 0;
     this._activeOnEnd = onEnd;
 
-    if (this.replayBarEl) {
-      this.replayBarEl.classList.add('visible');
-    }
-
+    if (this.replayBarEl) this.replayBarEl.classList.add('visible');
     if (typeof onStart === 'function') {
       try { await onStart(); } catch { /* ignore */ }
     }
 
     for (let i = 0; i < frames.length; i++) {
       if (token !== this._playToken) return;
-
       while (this.isPaused && token === this._playToken) {
         await new Promise((r) => setTimeout(r, 120));
       }
@@ -188,18 +626,31 @@ export class AgentMotionReplayEngine {
       this._updateBarState();
 
       if (typeof onStep === 'function') {
-        try { await onStep(f, i); } catch { /* ignore visual hook error */ }
+        try { await onStep(f, i); } catch { /* ignore */ }
       }
 
-      const pt = this.resolveStagePoint({
-        anchor: f.targetAnchor || f.anchor,
-        label: this._currentLabel,
-        row: f.row,
-        col: f.col
-      });
-
-      this._movePointerTo(pt.x, pt.y, f.phase || 'executing', this._currentLabel);
-      this._triggerRipple(pt.x, pt.y, f.phase || 'executing');
+      if (this.cursorsLayerEl) {
+        this.upsertCursor({
+          visible: true,
+          cursorId: f.cursorId || 'replay:main',
+          agentName: f.agentName || t('replay.pointerDefault'),
+          color: f.color,
+          sheetName: f.sheetName || undefined,
+          phase: f.phase || 'executing',
+          label: this._currentLabel,
+          anchor: f.targetAnchor || f.anchor || 'A1',
+          ttlMs: 8000
+        });
+      } else {
+        const pt = this.resolveStagePoint({
+          anchor: f.targetAnchor || f.anchor,
+          label: this._currentLabel,
+          row: f.row,
+          col: f.col
+        });
+        this._movePointerTo(pt.x, pt.y, f.phase || 'executing', this._currentLabel);
+        this._triggerRipple(pt.x, pt.y, f.phase || 'executing');
+      }
 
       const stepMs = Math.round(1150 / this.speed);
       await new Promise((r) => setTimeout(r, stepMs));
@@ -215,12 +666,32 @@ export class AgentMotionReplayEngine {
     }
   }
 
+  async playMultiCursorDemo(onSyncServer = null) {
+    const token = ++this._demoToken;
+    const sheet = this.getActiveSheetName?.() ?? '销售统计';
+    const script = this.buildMultiCursorDemoFrames(sheet);
+
+    for (const round of script) {
+      if (token !== this._demoToken) return;
+      if (typeof onSyncServer === 'function') {
+        try { await onSyncServer(round); } catch { /* ignore fallback to local */ }
+      }
+      for (const item of round) {
+        this.upsertCursor({ ...item, visible: true, ttlMs: 18000 });
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+
   async stop() {
     this._playToken++;
     this.isPlaying = false;
     this.isPaused = false;
     if (this.pointerEl) this.pointerEl.classList.remove('visible');
     if (this.replayBarEl) this.replayBarEl.classList.remove('visible');
+    for (const id of [...this.cursors.keys()]) {
+      if (id.startsWith('replay:')) this.removeCursor(id);
+    }
     const endHook = this._activeOnEnd;
     this._activeOnEnd = null;
     if (typeof endHook === 'function') {
@@ -254,6 +725,26 @@ export class AgentMotionReplayEngine {
     }
   }
 
+  buildMultiCursorDemoFrames(sheetName = '销售统计') {
+    return [
+      [
+        { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName, anchor: 'A1:D3', phase: 'reading', statusLabel: t('cursors.demo.step1a') },
+        { cursorId: 'agent:modeler', agentName: t('cursors.demo.modeler'), color: '#059669', sheetName, anchor: 'A4:C4', phase: 'staging', statusLabel: t('cursors.demo.step1b') },
+        { cursorId: 'agent:auditor', agentName: t('cursors.demo.auditor'), color: '#D97706', sheetName, anchor: 'D2:D3', phase: 'reading', statusLabel: t('cursors.demo.step1c') }
+      ],
+      [
+        { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName, anchor: 'B2:C3', phase: 'reading', statusLabel: t('cursors.demo.step2a') },
+        { cursorId: 'agent:modeler', agentName: t('cursors.demo.modeler'), color: '#059669', sheetName, anchor: 'B4:D4', phase: 'executing', statusLabel: t('cursors.demo.step2b') },
+        { cursorId: 'agent:auditor', agentName: t('cursors.demo.auditor'), color: '#D97706', sheetName, anchor: 'D2:D4', phase: 'executing', statusLabel: t('cursors.demo.step2c') }
+      ],
+      [
+        { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName, anchor: 'A1:D4', phase: 'reading', statusLabel: t('cursors.demo.step3a') },
+        { cursorId: 'agent:modeler', agentName: t('cursors.demo.modeler'), color: '#059669', sheetName, anchor: 'D4', phase: 'executing', statusLabel: t('cursors.demo.step3b') },
+        { cursorId: 'agent:auditor', agentName: t('cursors.demo.auditor'), color: '#D97706', sheetName, anchor: 'A4:D4', phase: 'reading', statusLabel: t('cursors.demo.step3c') }
+      ]
+    ];
+  }
+
   buildDemoFrames() {
     if (this.appKind === 'word') {
       return [
@@ -278,10 +769,15 @@ export class AgentMotionReplayEngine {
       ];
     }
     return [
-      { friendlyLabel: t('replay.demo.excel1'), phase: 'reading', targetAnchor: 'A1' },
-      { friendlyLabel: t('replay.demo.excel2'), phase: 'reading', targetAnchor: 'D2' },
-      { friendlyLabel: t('replay.demo.excel3'), phase: 'staging', targetAnchor: 'A4' },
-      { friendlyLabel: t('replay.demo.excel4'), phase: 'executing', targetAnchor: 'C4' }
+      { friendlyLabel: t('replay.demo.excel1'), phase: 'reading', targetAnchor: 'A1:D3', cursorId: 'replay:main' },
+      { friendlyLabel: t('replay.demo.excel2'), phase: 'reading', targetAnchor: 'D2', cursorId: 'replay:main' },
+      { friendlyLabel: t('replay.demo.excel3'), phase: 'staging', targetAnchor: 'A4:D4', cursorId: 'replay:main' },
+      { friendlyLabel: t('replay.demo.excel4'), phase: 'executing', targetAnchor: 'C4', cursorId: 'replay:main' }
     ];
+  }
+
+  dispose() {
+    if (this._pruneTimer) clearInterval(this._pruneTimer);
+    this._clearRelatedAnchors();
   }
 }

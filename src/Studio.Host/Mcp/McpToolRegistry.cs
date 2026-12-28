@@ -3,12 +3,16 @@ using System.Text.Json.Nodes;
 
 namespace Studio.Host.Mcp;
 
-public static class McpToolRegistry
+public static partial class McpToolRegistry
 {
     private static readonly Lazy<JsonArray> CachedV01Tools = new(BuildV01Tools);
     private static readonly Lazy<JsonArray> CachedWordTools = new(BuildWordTools);
     private static readonly Lazy<JsonArray> CachedPdfTools = new(BuildPdfTools);
     private static readonly Lazy<JsonArray> CachedPptTools = new(BuildPptTools);
+
+    static partial void AppendSkillTools(JsonArray target);
+    static partial void AppendPdfDeepTools(JsonArray target);
+    static partial void AppendPptDeepTools(JsonArray target);
 
     public static JsonArray GetV01Tools(bool includeExcel = true) =>
         GetTools(includeExcel, includeWord: false, includePdf: false, includePpt: false);
@@ -28,6 +32,8 @@ public static class McpToolRegistry
             result.Add(v01[i]!.DeepClone());
         }
 
+        AppendSkillTools(result);
+
         if (includeWord)
         {
             foreach (var node in CachedWordTools.Value)
@@ -42,6 +48,7 @@ public static class McpToolRegistry
             {
                 result.Add(node!.DeepClone());
             }
+            AppendPdfDeepTools(result);
         }
 
         if (includePpt)
@@ -50,6 +57,7 @@ public static class McpToolRegistry
             {
                 result.Add(node!.DeepClone());
             }
+            AppendPptDeepTools(result);
         }
 
         return result;
@@ -112,7 +120,7 @@ public static class McpToolRegistry
           {
             "name": "workspace_focus_viewport",
             "title": "Focus Visual Viewport",
-            "description": "Smoothly scroll the studio canvas to a target anchor and display an AI cursor with a live status pill without mutating document data.",
+            "description": "Smoothly scroll the studio canvas to a target anchor and display a color-coded AI cursor with a live status pill without mutating document data. Supports multi-cursor focus, single-cursor clear, and workspace clear_all.",
             "annotations": {
               "readOnlyHint": false,
               "destructiveHint": false,
@@ -125,12 +133,17 @@ public static class McpToolRegistry
                 "workspace_id": { "type": "string", "minLength": 1 },
                 "branch_id": { "type": "string", "minLength": 1 },
                 "document_id": { "type": "string", "minLength": 1 },
+                "action": { "type": "string", "enum": ["focus", "clear", "clear_all"], "default": "focus" },
                 "sheet_name": { "type": "string", "description": "Worksheet name to activate." },
                 "anchor": { "type": "string", "minLength": 1, "description": "Target A1 range such as A1:F20." },
                 "phase": { "type": "string", "enum": ["reading", "staging", "executing", "error"] },
-                "status_label": { "type": "string", "minLength": 1, "maxLength": 80 }
+                "status_label": { "type": "string", "minLength": 1, "maxLength": 80 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Optional multi-cursor identity for concurrent agents." },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48, "description": "Optional display name shown beside the cursor." },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "Optional hex color for this cursor." },
+                "ttl_ms": { "type": "integer", "minimum": 1000, "maximum": 120000, "default": 25000 }
               },
-              "required": ["workspace_id", "branch_id", "document_id", "anchor", "phase", "status_label"],
+              "required": ["workspace_id", "branch_id", "document_id"],
               "additionalProperties": false
             }
           },
@@ -185,7 +198,7 @@ public static class McpToolRegistry
           {
             "name": "excel_inspect_workbook",
             "title": "Inspect Excel Workbook Skeleton",
-            "description": "Return worksheet list, named ranges, complexity warnings, and SheetCompressor-compressed layout skeletons.",
+            "description": "Return worksheet list, named ranges, formula counts, merged ranges, column profiles, complexity warnings, and SheetCompressor-compressed layout skeletons.",
             "annotations": {
               "readOnlyHint": true,
               "destructiveHint": false,
@@ -200,7 +213,10 @@ public static class McpToolRegistry
                 "document_id": { "type": "string", "minLength": 1 },
                 "detail": { "type": "string", "enum": ["skeleton", "sample"], "default": "skeleton" },
                 "sheet_names": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-                "max_sample_rows": { "type": "integer", "minimum": 1, "maximum": 30, "default": 5 }
+                "max_sample_rows": { "type": "integer", "minimum": 1, "maximum": 30, "default": 5 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
               },
               "required": ["workspace_id", "branch_id", "document_id", "detail"],
               "additionalProperties": false
@@ -209,7 +225,7 @@ public static class McpToolRegistry
           {
             "name": "excel_read_range",
             "title": "Read Excel Range",
-            "description": "Read values, formulas, and number formats from an A1 range while highlighting the region with a live reading cursor.",
+            "description": "Read values, formulas, and number/style formats from an A1 range with cursor pagination while highlighting the region with a live reading cursor.",
             "annotations": {
               "readOnlyHint": true,
               "destructiveHint": false,
@@ -226,7 +242,11 @@ public static class McpToolRegistry
                 "range_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*(:[A-Za-z]{1,3}[1-9][0-9]*)?$" },
                 "include_formulas": { "type": "boolean", "default": true },
                 "include_formats": { "type": "boolean", "default": false },
-                "cursor": { "type": "string" }
+                "cursor": { "type": "string" },
+                "page_size": { "type": "integer", "minimum": 1, "maximum": 500, "default": 200 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
               },
               "required": ["workspace_id", "branch_id", "document_id", "sheet_name", "range_a1"],
               "additionalProperties": false
@@ -235,7 +255,7 @@ public static class McpToolRegistry
           {
             "name": "excel_apply_edits",
             "title": "Apply Batch Excel Edits",
-            "description": "Atomically write values, formulas, cell styles, and column widths in one batch. Forces full formula recalculation and returns evaluated values plus any #REF!/#DIV/0! diagnostics for self-healing.",
+            "description": "Atomically write single-cell edits and/or 2D range_writes with formulas, cell styles, and column widths in one batch. Forces full formula recalculation and returns evaluated values plus any #REF!/#DIV/0! diagnostics for self-healing.",
             "annotations": {
               "readOnlyHint": false,
               "destructiveHint": true,
@@ -267,12 +287,49 @@ public static class McpToolRegistry
                           "font_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
                           "fill_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
                           "number_format": { "type": "string" },
-                          "horizontal_align": { "type": "string", "enum": ["left", "center", "right"] }
+                          "horizontal_align": { "type": "string", "enum": ["left", "center", "right"] },
+                          "wrap_text": { "type": "boolean" },
+                          "font_size": { "type": "integer", "minimum": 8, "maximum": 72 }
                         },
                         "additionalProperties": false
                       }
                     },
                     "required": ["a1"],
+                    "additionalProperties": false
+                  }
+                },
+                "range_writes": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 50,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "start_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*$" },
+                      "values": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "array",
+                          "items": { "type": ["string", "number", "boolean", "null"] }
+                        }
+                      },
+                      "style": {
+                        "type": "object",
+                        "properties": {
+                          "bold": { "type": "boolean" },
+                          "italic": { "type": "boolean" },
+                          "font_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+                          "fill_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+                          "number_format": { "type": "string" },
+                          "horizontal_align": { "type": "string", "enum": ["left", "center", "right"] },
+                          "wrap_text": { "type": "boolean" },
+                          "font_size": { "type": "integer", "minimum": 8, "maximum": 72 }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["start_a1", "values"],
                     "additionalProperties": false
                   }
                 },
@@ -288,16 +345,19 @@ public static class McpToolRegistry
                     "additionalProperties": false
                   }
                 },
-                "commit_message": { "type": "string", "maxLength": 200 }
+                "commit_message": { "type": "string", "maxLength": 200 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
               },
-              "required": ["workspace_id", "branch_id", "document_id", "sheet_name", "edits"],
+              "required": ["workspace_id", "branch_id", "document_id", "sheet_name"],
               "additionalProperties": false
             }
           },
           {
             "name": "excel_modify_structure",
             "title": "Modify Worksheet Structure",
-            "description": "Insert or delete rows/columns (using 1-based indices), manage sheets, or freeze panes. Automatically checks adjacent SUM/aggregation formulas for unexpanded ranges.",
+            "description": "Insert or delete rows/columns (using 1-based indices), manage sheets (including copy_sheet), merge/unmerge cells, or freeze panes. Automatically checks adjacent SUM/aggregation formulas for unexpanded ranges.",
             "annotations": {
               "readOnlyHint": false,
               "destructiveHint": true,
@@ -312,14 +372,20 @@ public static class McpToolRegistry
                 "document_id": { "type": "string", "minLength": 1 },
                 "action": {
                   "type": "string",
-                  "enum": ["insert_rows", "delete_rows", "insert_columns", "delete_columns", "add_sheet", "delete_sheet", "rename_sheet", "freeze_panes"]
+                  "enum": ["insert_rows", "delete_rows", "insert_columns", "delete_columns", "add_sheet", "delete_sheet", "rename_sheet", "copy_sheet", "merge_cells", "unmerge_cells", "freeze_panes"]
                 },
                 "sheet_name": { "type": "string", "minLength": 1 },
+                "range_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*(:[A-Za-z]{1,3}[1-9][0-9]*)?$" },
                 "index_1based": { "type": "integer", "minimum": 1 },
                 "count": { "type": "integer", "minimum": 1, "maximum": 200, "default": 1 },
                 "new_sheet_name": { "type": "string", "minLength": 1, "maxLength": 31 },
+                "target_sheet_name": { "type": "string", "minLength": 1, "maxLength": 31 },
                 "freeze_rows": { "type": "integer", "minimum": 0, "maximum": 50 },
-                "freeze_columns": { "type": "integer", "minimum": 0, "maximum": 20 }
+                "freeze_columns": { "type": "integer", "minimum": 0, "maximum": 20 },
+                "commit_message": { "type": "string", "maxLength": 200 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
               },
               "required": ["workspace_id", "branch_id", "document_id", "action", "sheet_name"],
               "additionalProperties": false
@@ -365,7 +431,11 @@ public static class McpToolRegistry
                   },
                   "required": ["kind"],
                   "additionalProperties": false
-                }
+                },
+                "commit_message": { "type": "string", "maxLength": 200 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
               },
               "required": ["workspace_id", "branch_id", "document_id", "sheet_name", "range_a1", "operation"],
               "additionalProperties": false
@@ -389,7 +459,10 @@ public static class McpToolRegistry
                 "document_id": { "type": "string", "minLength": 1 },
                 "sheet_name": { "type": "string" },
                 "range_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*(:[A-Za-z]{1,3}[1-9][0-9]*)?$" },
-                "trace_cell_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*$" }
+                "trace_cell_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*$" },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
               },
               "required": ["workspace_id", "branch_id", "document_id"],
               "additionalProperties": false
@@ -441,7 +514,10 @@ public static class McpToolRegistry
                 },
                 "sort_by": { "type": "string" },
                 "sort_desc": { "type": "boolean", "default": false },
-                "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 30 }
+                "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 30 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
               },
               "required": ["workspace_id", "branch_id", "document_id", "sheet_name"],
               "additionalProperties": false
@@ -450,7 +526,7 @@ public static class McpToolRegistry
           {
             "name": "excel_search_and_replace",
             "title": "Search and Replace Across Excel Workbook",
-            "description": "Search text or regex across one or all worksheets and optionally replace matching cell values atomically. Set dry_run=true to search only.",
+            "description": "Search text or regex across values, formulas, or both in one or all worksheets and optionally replace atomically. Set dry_run=true to search only.",
             "annotations": {
               "readOnlyHint": false,
               "destructiveHint": true,
@@ -466,12 +542,112 @@ public static class McpToolRegistry
                 "sheet_name": { "type": "string", "description": "Optional sheet filter; omit to search all sheets." },
                 "query": { "type": "string", "minLength": 1 },
                 "replace_with": { "type": "string" },
+                "search_in": { "type": "string", "enum": ["values", "formulas", "both"], "default": "values" },
                 "use_regex": { "type": "boolean", "default": false },
                 "case_sensitive": { "type": "boolean", "default": false },
                 "dry_run": { "type": "boolean", "default": true },
-                "commit_message": { "type": "string", "maxLength": 200 }
+                "commit_message": { "type": "string", "maxLength": 200 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
               },
               "required": ["workspace_id", "branch_id", "document_id", "query"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "excel_write_table",
+            "title": "Write Structured Table with Optional Summary Row",
+            "description": "Write headers, 2D rows, optional formula summary row (SUM/AVG/COUNT/MIN/MAX), header styling, and auto-fit column widths in a single atomic batch.",
+            "annotations": {
+              "readOnlyHint": false,
+              "destructiveHint": true,
+              "idempotentHint": false,
+              "openWorldHint": false
+            },
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "workspace_id": { "type": "string", "minLength": 1 },
+                "branch_id": { "type": "string", "minLength": 1 },
+                "document_id": { "type": "string", "minLength": 1 },
+                "sheet_name": { "type": "string", "minLength": 1 },
+                "start_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*$", "default": "A1" },
+                "headers": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "string" }
+                },
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "type": ["string", "number", "boolean", "null"] }
+                  }
+                },
+                "summary_row": {
+                  "type": "object",
+                  "properties": {
+                    "label": { "type": "string" },
+                    "metrics": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "column": { "type": "string", "minLength": 1 },
+                          "func": { "type": "string", "enum": ["sum", "avg", "count", "min", "max"] }
+                        },
+                        "required": ["column", "func"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "style_header": { "type": "boolean", "default": true },
+                "auto_fit_columns": { "type": "boolean", "default": true },
+                "create_sheet_if_missing": { "type": "boolean", "default": true },
+                "commit_message": { "type": "string", "maxLength": 200 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+              },
+              "required": ["workspace_id", "branch_id", "document_id", "sheet_name", "headers", "rows"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "excel_transform_range",
+            "title": "Transform Excel Range (Sort, Dedupe, Fill Down, Clear, Auto-Fit)",
+            "description": "Perform common range transformations atomically: sort rows, deduplicate rows, fill down first row values/formulas with relative reference shifting, clear contents, or auto-fit column widths.",
+            "annotations": {
+              "readOnlyHint": false,
+              "destructiveHint": true,
+              "idempotentHint": false,
+              "openWorldHint": false
+            },
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "workspace_id": { "type": "string", "minLength": 1 },
+                "branch_id": { "type": "string", "minLength": 1 },
+                "document_id": { "type": "string", "minLength": 1 },
+                "sheet_name": { "type": "string", "minLength": 1 },
+                "range_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*(:[A-Za-z]{1,3}[1-9][0-9]*)?$" },
+                "operation": {
+                  "type": "string",
+                  "enum": ["sort", "deduplicate", "fill_down", "clear_contents", "auto_fit_columns"]
+                },
+                "has_header": { "type": "boolean", "default": true },
+                "sort_by": { "type": "string" },
+                "sort_desc": { "type": "boolean", "default": false },
+                "dedupe_columns": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                "commit_message": { "type": "string", "maxLength": 200 },
+                "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+                "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+              },
+              "required": ["workspace_id", "branch_id", "document_id", "sheet_name", "range_a1", "operation"],
               "additionalProperties": false
             }
           }

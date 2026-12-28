@@ -5,13 +5,14 @@ import {
   UniverSheetsCorePreset,
   UniverPresetSheetsCoreZhCN
 } from './vendor/univer-sheets-bundle.mjs';
-import { UniverCanvasBridge } from './univer-bridge.js?v=0.9.0';
-import { WordRevisionViewer } from './adapters/word-viewer.js?v=0.9.0';
-import { PdfCanvasViewer } from './adapters/pdf-viewer.js?v=0.9.0';
-import { PptDeckViewer } from './adapters/ppt-viewer.js?v=0.9.0';
-import { AgentMotionReplayEngine } from './replay-engine.js?v=0.9.0';
-import { renderLayerFsGitGraph } from './git-layer-graph.js?v=0.9.0';
-import { t, getLocale, toggleLocale, applyI18nToDom } from './i18n.js?v=0.9.0';
+import { UniverCanvasBridge } from './univer-bridge.js?v=2.0.0';
+import { WordRevisionViewer } from './adapters/word-viewer.js?v=2.0.0';
+import { PdfCanvasViewer } from './adapters/pdf-viewer.js?v=2.0.0';
+import { PptDeckViewer } from './adapters/ppt-viewer.js?v=2.0.0';
+import { AgentMotionReplayEngine } from './replay-engine.js?v=2.0.0';
+import { renderLayerFsGitGraph } from './git-layer-graph.js?v=2.0.0';
+import { SkillsPanelController } from './skills-panel.js?v=2.0.0';
+import { t, getLocale, toggleLocale, applyI18nToDom } from './i18n.js?v=2.0.0';
 
 function getAppMeta(kind) {
   const base = {
@@ -91,6 +92,16 @@ function bootIndependentApp(kind) {
   const historyDrawer = document.getElementById('history-drawer');
   const btnToggleHistory = document.getElementById('btn-toggle-history');
   const btnCloseHistory = document.getElementById('btn-close-history');
+  const btnToggleSkills = document.getElementById('btn-toggle-skills');
+  const btnToggleCursors = document.getElementById('btn-toggle-cursors');
+  const cursorCountBadge = document.getElementById('cursor-count-badge');
+  const cursorPanel = document.getElementById('cursor-presence-panel');
+  const cursorPanelCount = document.getElementById('cursor-panel-count');
+  const cursorPresenceList = document.getElementById('cursor-presence-list');
+  const btnCloseCursors = document.getElementById('btn-close-cursors');
+  const btnCursorVisibility = document.getElementById('btn-cursor-visibility');
+  const btnCursorDemo = document.getElementById('btn-cursor-demo');
+  const btnCursorClear = document.getElementById('btn-cursor-clear');
   const btnReplayLast = document.getElementById('btn-replay-last');
   const timelineList = document.getElementById('timeline-list');
   const traceList = document.getElementById('trace-list');
@@ -254,18 +265,162 @@ function bootIndependentApp(kind) {
     el.classList.toggle('visible', k === kind);
   }
 
-  const replayEngine = new AgentMotionReplayEngine({
-    stageEl: canvasStageEl,
-    pointerEl: document.getElementById('agent-ghost-pointer'),
-    rippleEl: document.getElementById('agent-ripple'),
-    replayBarEl: document.getElementById('replay-bar'),
-    appKind: kind
+  let activeSkillName = null;
+  const skillsPanel = new SkillsPanelController({
+    mountTarget: document.body,
+    appKind: kind,
+    getLocale,
+    t,
+    onSelectSkill: (name) => {
+      activeSkillName = name || null;
+      if (name && chatInputEl && !chatInputEl.value.trim().startsWith(`/${name}`)) {
+        chatInputEl.value = `/${name} ${chatInputEl.value}`.trimStart();
+        chatInputEl.focus();
+      }
+    }
   });
+  btnToggleSkills?.addEventListener('click', () => skillsPanel.toggle());
+  if (chatInputEl && typeof skillsPanel.attachSlashAutocomplete === 'function') {
+    skillsPanel.attachSlashAutocomplete(chatInputEl, {
+      onSelectSkill: (name) => {
+        activeSkillName = name || null;
+      }
+    });
+  }
+
+  let followingCursorId = null;
 
   let univerAPI = null;
   let wordViewer = null;
   let pdfViewer = null;
   let pptViewer = null;
+
+  const replayEngine = new AgentMotionReplayEngine({
+    stageEl: canvasStageEl,
+    pointerEl: document.getElementById('agent-ghost-pointer'),
+    rippleEl: document.getElementById('agent-ripple'),
+    replayBarEl: document.getElementById('replay-bar'),
+    cursorsLayerEl: document.getElementById('agent-cursors-layer'),
+    getWorkbookSnapshot: () => univerAPI?.getActiveWorkbook()?.save() ?? null,
+    getActiveSheetName: () => univerAPI?.getActiveWorkbook()?.getActiveSheet()?.getSheetName() ?? null,
+    onCursorsUpdated: (cursors, overlayVisible) => renderCursorPresencePanel(cursors, overlayVisible),
+    appKind: kind
+  });
+
+  function jumpToCursor(cursor) {
+    if (!cursor) return;
+    if (kind === 'excel' && univerAPI) {
+      const wb = univerAPI.getActiveWorkbook();
+      if (wb) {
+        if (cursor.sheetName) {
+          const targetSheet = wb.getSheetByName(cursor.sheetName);
+          if (targetSheet && wb.getActiveSheet()?.getSheetId() !== targetSheet.getSheetId()) {
+            wb.setActiveSheet(targetSheet);
+          }
+        }
+        const activeSheet = wb.getActiveSheet();
+        if (activeSheet && cursor.anchor) {
+          try { activeSheet.getRange(cursor.anchor).activate(); } catch { /* ignore */ }
+        }
+        replayEngine.refreshCursorPositions();
+      }
+    }
+  }
+
+  function renderCursorPresencePanel(cursors, overlayVisible = true) {
+    const list = Array.isArray(cursors) ? cursors : [];
+    if (cursorCountBadge) {
+      cursorCountBadge.textContent = String(list.length);
+      cursorCountBadge.classList.toggle('has-active', list.length > 0);
+    }
+    if (cursorPanelCount) cursorPanelCount.textContent = String(list.length);
+    if (btnCursorVisibility) {
+      btnCursorVisibility.textContent = overlayVisible ? t('cursors.hide') : t('cursors.show');
+    }
+    if (!cursorPresenceList) return;
+
+    cursorPresenceList.innerHTML = '';
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'cursor-empty';
+      empty.textContent = t('cursors.empty');
+      cursorPresenceList.appendChild(empty);
+      return;
+    }
+
+    const activeSheet = univerAPI?.getActiveWorkbook()?.getActiveSheet()?.getSheetName() ?? null;
+    for (const c of list) {
+      const isFollowing = followingCursorId === c.cursorId;
+      const isOtherSheet = Boolean(kind === 'excel' && c.sheetName && activeSheet && c.sheetName !== activeSheet);
+
+      const card = document.createElement('div');
+      card.className = `cursor-card${isFollowing ? ' is-following' : ''}`;
+      card.style.setProperty('--cursor-color', c.color || '#4F46E5');
+      card.addEventListener('click', () => jumpToCursor(c));
+
+      const top = document.createElement('div');
+      top.className = 'cursor-card-top';
+      const nameWrap = document.createElement('div');
+      nameWrap.className = 'cursor-card-name-wrap';
+      const dot = document.createElement('span');
+      dot.className = 'cursor-card-dot';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'cursor-card-name';
+      nameEl.textContent = c.agentName || c.cursorId;
+      nameWrap.appendChild(dot);
+      nameWrap.appendChild(nameEl);
+
+      const phasePill = document.createElement('span');
+      phasePill.className = 'cursor-phase-pill';
+      phasePill.dataset.phase = c.phase || 'reading';
+      phasePill.textContent = t(`cursors.phase.${c.phase || 'reading'}`);
+      top.appendChild(nameWrap);
+      top.appendChild(phasePill);
+
+      const status = document.createElement('div');
+      status.className = 'cursor-card-status';
+      status.textContent = c.statusLabel || '';
+
+      const foot = document.createElement('div');
+      foot.className = 'cursor-card-foot';
+      const anchor = document.createElement('span');
+      anchor.className = `cursor-card-anchor${isOtherSheet ? ' is-other-sheet' : ''}`;
+      const locText = c.sheetName ? `${c.sheetName}!${c.anchor}` : (c.anchor || 'A1');
+      anchor.textContent = isOtherSheet ? `${locText} · ${t('cursors.otherSheet')}` : locText;
+
+      const followBtn = document.createElement('button');
+      followBtn.type = 'button';
+      followBtn.className = `cursor-follow-btn${isFollowing ? ' active' : ''}`;
+      followBtn.textContent = isFollowing ? t('cursors.following') : t('cursors.follow');
+      followBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        followingCursorId = isFollowing ? null : c.cursorId;
+        if (followingCursorId) jumpToCursor(c);
+        renderCursorPresencePanel(replayEngine.getActiveCursors(), replayEngine.overlayVisible);
+      });
+
+      foot.appendChild(anchor);
+      foot.appendChild(followBtn);
+
+      card.appendChild(top);
+      if (status.textContent) card.appendChild(status);
+      card.appendChild(foot);
+      cursorPresenceList.appendChild(card);
+
+      if (isFollowing) {
+        jumpToCursor(c);
+      }
+    }
+  }
+
+  async function loadInitialCursors() {
+    try {
+      const res = await fetch(`/api/canvas/cursors?workspaceId=${encodeURIComponent(workspaceId)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      replayEngine.syncCursors(data?.cursors ?? []);
+    } catch { /* ignore */ }
+  }
 
   if (kind === 'excel') {
     const created = createUniver({
@@ -705,6 +860,8 @@ function bootIndependentApp(kind) {
       .map((m) => ({ role: m.role, content: m.content }));
 
     try {
+      const requestedSkill = activeSkillName;
+      activeSkillName = null;
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -713,6 +870,7 @@ function bootIndependentApp(kind) {
           branchId,
           documentId: currentDocId,
           activeKinds: [kind],
+          activeSkill: requestedSkill,
           locale: getLocale(),
           messages: wireMessages,
           modelConfig: cfg
@@ -1165,6 +1323,9 @@ function bootIndependentApp(kind) {
     onCursorChange: (cursorEvt) => {
       replayEngine.animateLivePointer(cursorEvt);
     },
+    onCursorsSync: (payload) => {
+      replayEngine.syncCursors(payload?.cursors ?? []);
+    },
     onSnapshotCommitted: async () => { await refreshTimeline(); },
     onWordProjection: async ({ documentId, projection }) => {
       if (kind !== 'word' || !wordViewer) return;
@@ -1205,14 +1366,39 @@ function bootIndependentApp(kind) {
       pptViewer.applyFocusShape(payload);
       replayEngine.animateLivePointer({ visible: true, phase: 'reading', label: payload.statusLabel || '正在阅读幻灯片', anchor: payload.shapeId || '' });
     },
+    onPdfRenderPageImage: async (payload) => {
+      if (kind !== 'pdf' || !pdfViewer || typeof pdfViewer.renderPageImageForRpc !== 'function') {
+        return {
+          status: 'canvas_unavailable',
+          page_number: payload?.page_number ?? 1,
+          fallback_hint: 'Open the PDF document in the Studio browser tab to capture a page image.'
+        };
+      }
+      return await pdfViewer.renderPageImageForRpc(payload);
+    },
     onApprovalRequested: async () => { await refreshApprovals(); }
   });
+
+  function toggleCursorPanel(forceState) {
+    if (!cursorPanel) return;
+    const next = typeof forceState === 'boolean' ? forceState : !cursorPanel.classList.contains('open');
+    cursorPanel.classList.toggle('open', next);
+    btnToggleCursors?.classList.toggle('active', next);
+    if (next) {
+      historyDrawer?.classList.remove('open');
+      btnToggleHistory?.classList.remove('active');
+      renderCursorPresencePanel(replayEngine.getActiveCursors(), replayEngine.overlayVisible);
+    }
+  }
 
   function toggleHistoryDrawer(forceState) {
     const next = typeof forceState === 'boolean' ? forceState : !historyDrawer.classList.contains('open');
     historyDrawer.classList.toggle('open', next);
     btnToggleHistory.classList.toggle('active', next);
-    if (next) refreshTimeline();
+    if (next) {
+      toggleCursorPanel(false);
+      refreshTimeline();
+    }
   }
 
   window.addEventListener('oas:locale-change', () => {
@@ -1226,6 +1412,7 @@ function bootIndependentApp(kind) {
     updateAssistantContext();
     renderChatMessages();
     refreshTimeline();
+    renderCursorPresencePanel(replayEngine.getActiveCursors(), replayEngine.overlayVisible);
     if (pptViewer?.projection) pptViewer.render(pptViewer.projection);
     if (wordViewer?.projection) wordViewer.render(wordViewer.projection);
     if (pdfViewer) pdfViewer.renderOverlay?.();
@@ -1233,6 +1420,43 @@ function bootIndependentApp(kind) {
 
   btnToggleHistory.addEventListener('click', () => toggleHistoryDrawer());
   btnCloseHistory.addEventListener('click', () => toggleHistoryDrawer(false));
+
+  btnToggleCursors?.addEventListener('click', () => toggleCursorPanel());
+  btnCloseCursors?.addEventListener('click', () => toggleCursorPanel(false));
+  btnCursorVisibility?.addEventListener('click', () => {
+    replayEngine.setOverlayVisible(!replayEngine.overlayVisible);
+  });
+  btnCursorClear?.addEventListener('click', async () => {
+    followingCursorId = null;
+    replayEngine.clearAllCursors();
+    try {
+      await fetch(`/api/canvas/cursors?workspaceId=${encodeURIComponent(workspaceId)}`, { method: 'DELETE' });
+    } catch { /* ignore */ }
+  });
+  btnCursorDemo?.addEventListener('click', () => {
+    replayEngine.setOverlayVisible(true);
+    replayEngine.playMultiCursorDemo(async (round) => {
+      await fetch('/api/canvas/cursors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          cursors: round.map((c) => ({
+            cursorId: c.cursorId,
+            documentId: currentDocId,
+            agentName: c.agentName,
+            color: c.color,
+            sheetName: c.sheetName,
+            anchor: c.anchor,
+            phase: c.phase,
+            statusLabel: c.statusLabel,
+            ttlMs: 18000
+          }))
+        })
+      });
+    });
+  });
+  window.addEventListener('resize', () => replayEngine.refreshCursorPositions());
 
   btnReplayLast.addEventListener('click', () => {
     if (lastReplaySession && lastReplaySession.steps.length > 0) {
@@ -1399,9 +1623,11 @@ function bootIndependentApp(kind) {
 
   updateModelBadge();
   renderChatMessages();
+  renderCursorPresencePanel([], true);
   bridge.connect();
   refreshApprovals();
   syncActiveKind();
+  loadInitialCursors();
 
   (async () => {
     if (kind === 'word' && wordViewer) await wordViewer.load();

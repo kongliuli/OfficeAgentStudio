@@ -21,6 +21,7 @@ public sealed class PdfPigInspector
     private const int MaxBookmarkDepth = 64;
 
     private readonly PdfInspectorOptions _options;
+    private readonly PdfTableLayoutEngine _layoutEngine = new();
 
     public PdfPigInspector(PdfInspectorOptions? options = null)
     {
@@ -171,109 +172,15 @@ public sealed class PdfPigInspector
     public PdfExtractTablesResult ExtractTables(
         string pdfPath,
         int startPage = 1,
-        int? endPage = null)
-    {
-        EnsureFileExists(pdfPath);
-        using var doc = PdfDocument.Open(pdfPath);
-        if (doc.NumberOfPages == 0)
-        {
-            return new PdfExtractTablesResult(0, 0, 0, 0, [], DefaultUntrustedNotice);
-        }
+        int? endPage = null) =>
+        _layoutEngine.ExtractTables(pdfPath, startPage, endPage, _options);
 
-        var from = Math.Clamp(startPage, 1, doc.NumberOfPages);
-        var to = Math.Clamp(endPage ?? Math.Min(doc.NumberOfPages, from + 4), from, doc.NumberOfPages);
-        var tables = new List<PdfExtractedTable>();
-
-        for (var p = from; p <= to; p++)
-        {
-            var page = doc.GetPage(p);
-            var box = GetEffectivePageBox(page);
-            var dummyAlerts = new List<PdfHiddenTextAlert>();
-            var hidden = CollectHiddenLetterAlerts(page, box, dummyAlerts);
-
-            var words = page.GetWords()
-                .Where(w => !string.IsNullOrWhiteSpace(w.Text) && w.Letters.Any(l => !hidden.Contains(l)))
-                .OrderByDescending(w => w.BoundingBox.Bottom)
-                .ThenBy(w => w.BoundingBox.Left)
-                .ToList();
-
-            // Group words into horizontal rows by baseline Y proximity
-            var rowGroups = new List<List<PdfWord>>();
-            foreach (var w in words)
-            {
-                var y = (w.BoundingBox.Top + w.BoundingBox.Bottom) / 2.0;
-                var target = rowGroups.FirstOrDefault(g =>
-                {
-                    var gy = (g[0].BoundingBox.Top + g[0].BoundingBox.Bottom) / 2.0;
-                    return Math.Abs(gy - y) <= Math.Max(_options.LineMergeTolerancePt, 4.0);
-                });
-                if (target is null)
-                {
-                    rowGroups.Add([w]);
-                }
-                else
-                {
-                    target.Add(w);
-                }
-            }
-
-            // Split each row into columns whenever horizontal gap > 14pt
-            var candidateRows = new List<List<string>>();
-            foreach (var g in rowGroups)
-            {
-                var sorted = g.OrderBy(w => w.BoundingBox.Left).ToList();
-                var cells = new List<string>();
-                var current = new List<string> { sorted[0].Text };
-                var prevRight = sorted[0].BoundingBox.Right;
-
-                for (var i = 1; i < sorted.Count; i++)
-                {
-                    var gap = sorted[i].BoundingBox.Left - prevRight;
-                    if (gap > 14.0)
-                    {
-                        cells.Add(string.Join(' ', current));
-                        current.Clear();
-                    }
-                    current.Add(sorted[i].Text);
-                    prevRight = Math.Max(prevRight, sorted[i].BoundingBox.Right);
-                }
-                if (current.Count > 0) cells.Add(string.Join(' ', current));
-
-                if (cells.Count >= 2)
-                {
-                    candidateRows.Add(cells);
-                }
-            }
-
-            if (candidateRows.Count >= 2)
-            {
-                var maxCols = candidateRows.Max(r => r.Count);
-                var normalizedRows = candidateRows
-                    .Select(r => (IReadOnlyList<string>)r.Concat(Enumerable.Repeat(string.Empty, maxCols - r.Count)).ToList())
-                    .ToList();
-
-                var mdLines = new List<string>
-                {
-                    "| " + string.Join(" | ", normalizedRows[0]) + " |",
-                    "| " + string.Join(" | ", Enumerable.Repeat("---", maxCols)) + " |"
-                };
-                for (var r = 1; r < normalizedRows.Count; r++)
-                {
-                    mdLines.Add("| " + string.Join(" | ", normalizedRows[r]) + " |");
-                }
-
-                tables.Add(new PdfExtractedTable(
-                    p,
-                    tables.Count + 1,
-                    normalizedRows.Count,
-                    maxCols,
-                    normalizedRows,
-                    string.Join('\n', mdLines)));
-            }
-        }
-
-        return new PdfExtractTablesResult(doc.NumberOfPages, from, to, tables.Count, tables, DefaultUntrustedNotice);
-    }
+    public PdfMarkdownResult ExtractPagesMarkdown(
+        string pdfPath,
+        int startPage = 1,
+        int? endPage = null,
+        bool stripHiddenText = true) =>
+        _layoutEngine.ExtractPagesMarkdown(pdfPath, startPage, endPage, stripHiddenText, _options);
 
     public static NormalizedBBox ToNormalizedBBox(PdfRectangle rect, PdfRectangle pageBox)
     {
@@ -399,6 +306,13 @@ public sealed class PdfPigInspector
     private HashSet<Letter> CollectHiddenLetterAlerts(
         Page page,
         PdfRectangle box,
+        List<PdfHiddenTextAlert> alerts) =>
+        CollectHiddenLetterAlerts(page, box, _options, alerts);
+
+    internal static HashSet<Letter> CollectHiddenLetterAlerts(
+        Page page,
+        PdfRectangle box,
+        PdfInspectorOptions options,
         List<PdfHiddenTextAlert> alerts)
     {
         var hidden = new HashSet<Letter>();
@@ -417,7 +331,7 @@ public sealed class PdfPigInspector
                 continue;
             }
 
-            if (letter.PointSize <= 0 || letter.PointSize < _options.MinVisibleFontSizePt)
+            if (letter.PointSize <= 0 || letter.PointSize < options.MinVisibleFontSizePt)
             {
                 hidden.Add(letter);
                 tinyLetters.Add(letter);
@@ -435,12 +349,12 @@ public sealed class PdfPigInspector
         AppendLetterGroupAlert(page.Number, "micro_font_size", tinyLetters, box, alerts);
         AppendLetterGroupAlert(page.Number, "outside_cropbox", outOfBoundsLetters, box, alerts);
 
-        if (HasExcessiveSpaceRun(page.Text, _options.ExcessiveSpaceRunThreshold))
+        if (HasExcessiveSpaceRun(page.Text, options.ExcessiveSpaceRunThreshold))
         {
             alerts.Add(new PdfHiddenTextAlert(
                 page.Number,
                 "excessive_whitespace_padding",
-                $"Detected run of >= {_options.ExcessiveSpaceRunThreshold} consecutive spaces.",
+                $"Detected run of >= {options.ExcessiveSpaceRunThreshold} consecutive spaces.",
                 null,
                 null));
         }
@@ -545,7 +459,7 @@ public sealed class PdfPigInspector
         }
     }
 
-    private static PdfRectangle GetEffectivePageBox(Page page)
+    internal static PdfRectangle GetEffectivePageBox(Page page)
     {
         var crop = page.CropBox.Bounds;
         if (crop.Width > 0 && crop.Height > 0) return crop;

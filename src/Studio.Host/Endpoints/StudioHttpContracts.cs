@@ -123,3 +123,27 @@ public sealed record PptManageSlidesHttpRequest(
     string? NewTitle = null,
     string? Author = null,
     string? CommitMessage = null);
+
+public sealed record CanvasCursorUpsertItem(
+    string CursorId,
+    string? DocumentId = null,
+    string? AgentName = null,
+    string? Color = null,
+    string? SheetName = null,
+    string? Anchor = null,
+    string? Phase = null,
+    string? StatusLabel = null,
+    int? TtlMs = null);
+
+public sealed record CanvasCursorsUpsertRequest(
+    string? WorkspaceId = null,
+    string? CursorId = null,
+    string? DocumentId = null,
+    string? AgentName = null,
+    string? Color = null,
+    string? SheetName = null,
+    string? Anchor = null,
+    string? Phase = null,
+    string? StatusLabel = null,
+    int? TtlMs = null,
+    IReadOnlyList<CanvasCursorUpsertItem>? Cursors = null);

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -10,7 +10,7 @@ if (!fs.existsSync(exe)) throw new Error(`Missing published executable: ${exe}`)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const host = spawn(exe, ['--urls', BASE_URL], {
   cwd: path.dirname(exe),
-  stdio: ['ignore', 'pipe', 'pipe'],
+  stdio: ['ignore', 'ignore', 'pipe'],
   windowsHide: true
 });
 const stderr = [];
@@ -21,6 +21,7 @@ async function waitReady(timeoutMs = 20000) {
   while (Date.now() < deadline) {
     try {
       const response = await fetch(`${BASE_URL}/api/git/graph?workspaceId=smoke&documentId=smoke`);
+      await response.body?.cancel();
       if (response.ok) return;
     } catch {}
     await sleep(250);
@@ -54,6 +55,7 @@ try {
   console.log('[1/3] published health -> OK');
   for (const route of ['/excel', '/word', '/pdf', '/ppt', '/split']) {
     const response = await fetch(`${BASE_URL}${route}`);
+    await response.body?.cancel();
     if (!response.ok) throw new Error(`${route} returned HTTP ${response.status}`);
   }
   console.log('[2/3] view routes excel/word/pdf/ppt/split -> OK');
@@ -70,13 +72,27 @@ try {
   console.log(`[3/3] MCP initialize + tools/list -> OK (${count} tools)`);
 } finally {
   if (host.exitCode === null) {
-    host.kill('SIGTERM');
-    await Promise.race([
-      new Promise((resolve) => host.once('exit', resolve)),
-      sleep(3000)
-    ]);
+    try { host.kill('SIGTERM'); } catch {}
+    await new Promise((resolve) => {
+      if (host.exitCode !== null) return resolve();
+      const timer = setTimeout(resolve, 2000);
+      host.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    if (host.exitCode === null) {
+      try { host.kill('SIGKILL'); } catch {}
+      if (process.platform === 'win32') {
+        try {
+          spawnSync('taskkill', ['/PID', String(host.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore'
+          });
+        } catch {}
+      }
+    }
   }
-  if (host.exitCode === null && process.platform === 'win32') {
-    try { spawn('taskkill', ['/PID', String(host.pid), '/T', '/F'], { windowsHide: true }); } catch {}
-  }
+  host.stderr?.destroy();
+  host.unref();
 }

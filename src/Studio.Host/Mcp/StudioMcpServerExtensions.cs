@@ -36,7 +36,8 @@ public static class StudioMcpServerExtensions
             {
                 var executor = ctx.Services!.GetRequiredService<StudioMcpToolExecutor>();
                 return executor.CallToolAsync(ctx, ct);
-            });
+            })
+            .WithSkillPromptsAndResources();
 
         return services;
     }

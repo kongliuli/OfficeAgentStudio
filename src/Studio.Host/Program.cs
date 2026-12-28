@@ -9,6 +9,7 @@ using Studio.Host.GitEngine;
 using Studio.Host.Mcp;
 using Studio.Host.Observability;
 using Studio.Host.Security;
+using Studio.Host.Skills;
 using Studio.Host.Workspace;
 
 if (args.Contains("--stdio", StringComparer.OrdinalIgnoreCase))
@@ -52,7 +53,13 @@ var coldExporter = new ColdWorkbookExporter(Path.Combine(dataDir, "cold-repo"));
 var wordEngine = new OpenXmlWordEngine();
 var wordStore = new WordDocumentStore(Path.Combine(dataDir, "word-docs"), wordEngine, hotEngine, coldRepo);
 var pdfInspector = new PdfPigInspector();
-var pdfStore = new PdfDocumentStore(Path.Combine(dataDir, "pdf-docs"), pdfInspector, hotEngine);
+var pdfWriter = new PdfPhysicalWriter();
+var pdfStore = new PdfDocumentStore(
+    Path.Combine(dataDir, "pdf-docs"),
+    pdfInspector,
+    hotEngine,
+    coldRepo: coldRepo,
+    physicalWriter: pdfWriter);
 var pptEngine = new OpenXmlPptEngine();
 var pptStore = new PptDocumentStore(Path.Combine(dataDir, "ppt-docs"), pptEngine, hotEngine, coldRepo);
 var excelConverter = new OpenXmlUniverConverter();
@@ -60,14 +67,22 @@ var complexityGuard = new WorkbookComplexityGuard();
 var catalog = new WorkspaceDocumentCatalog(dataDir, excelConverter, complexityGuard, hotEngine, coldRepo);
 var approvalGate = new ApprovalGateService();
 var workspaceState = new WorkspaceStateRegistry(defaultWorkspaceId, defaultDocumentId);
+var externalSkillDirs = builder.Configuration.GetSection("Studio:ExternalSkillDirs").Get<string[]>();
+var skillCatalog = new SkillCatalogService(
+    SkillCatalogService.ResolveDefaultBuiltinDir(),
+    Path.Combine(dataDir, "skills"),
+    Path.Combine(dataDir, "skills-state.json"),
+    externalSkillDirs);
 
 builder.Services.AddSingleton<CanvasRpcBridge>();
+builder.Services.AddSingleton<CanvasCursorRegistry>();
 builder.Services.AddSingleton(hotEngine);
 builder.Services.AddSingleton(coldRepo);
 builder.Services.AddSingleton(coldExporter);
 builder.Services.AddSingleton(wordEngine);
 builder.Services.AddSingleton(wordStore);
 builder.Services.AddSingleton(pdfInspector);
+builder.Services.AddSingleton(pdfWriter);
 builder.Services.AddSingleton(pdfStore);
 builder.Services.AddSingleton(pptEngine);
 builder.Services.AddSingleton(pptStore);
@@ -76,6 +91,7 @@ builder.Services.AddSingleton(complexityGuard);
 builder.Services.AddSingleton(catalog);
 builder.Services.AddSingleton(approvalGate);
 builder.Services.AddSingleton(workspaceState);
+builder.Services.AddSingleton(skillCatalog);
 
 builder.Services.AddStudioTelemetry(builder.Configuration);
 builder.Services.AddStudioMcpServer();
@@ -106,6 +122,9 @@ app.MapMcp("/mcp/pdf");
 app.MapMcp("/mcp/ppt");
 app.MapWorkspaceAndGitEndpoints();
 app.MapOfficeFormatEndpoints();
+app.MapSkillEndpoints();
+app.MapPptDeepEndpoints();
+app.MapPdfDeepEndpoints();
 
 app.Run();
 

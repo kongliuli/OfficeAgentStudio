@@ -16,6 +16,11 @@
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
+    <PackageReference Include="PDFsharp" Version="6.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Skills\builtin\**\*" LinkBase="skills\builtin" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

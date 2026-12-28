@@ -10,11 +10,12 @@ using Studio.Host.Bridge;
 using Studio.Host.GitEngine;
 using Studio.Host.Observability;
 using Studio.Host.Security;
+using Studio.Host.Skills;
 using Studio.Host.Workspace;
 
 namespace Studio.Host.Mcp;
 
-public sealed class StudioMcpToolExecutor
+public sealed partial class StudioMcpToolExecutor
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -26,6 +27,7 @@ public sealed class StudioMcpToolExecutor
     private readonly PptDocumentStore _pptStore;
     private readonly ColdWorkbookExporter _coldExporter;
     private readonly CanvasRpcBridge _bridge;
+    private readonly CanvasCursorRegistry _cursors;
     private readonly ApprovalGateService _approvalGate;
     private readonly IHttpContextAccessor _httpContextAccessor;
 
@@ -38,8 +40,10 @@ public sealed class StudioMcpToolExecutor
         PptDocumentStore pptStore,
         ColdWorkbookExporter coldExporter,
         CanvasRpcBridge bridge,
+        CanvasCursorRegistry cursors,
         ApprovalGateService approvalGate,
-        IHttpContextAccessor httpContextAccessor)
+        IHttpContextAccessor httpContextAccessor,
+        SkillCatalogService? skillCatalog = null)
     {
         _state = state;
         _catalog = catalog;
@@ -49,8 +53,10 @@ public sealed class StudioMcpToolExecutor
         _pptStore = pptStore;
         _coldExporter = coldExporter;
         _bridge = bridge;
+        _cursors = cursors;
         _approvalGate = approvalGate;
         _httpContextAccessor = httpContextAccessor;
+        _skillCatalog = skillCatalog;
     }
 
     public ValueTask<ListToolsResult> ListToolsAsync(
@@ -174,13 +180,17 @@ public sealed class StudioMcpToolExecutor
             {
                 result = await ExecuteWorkspaceOrGitAsync(toolName, workspaceId, branchId, documentId, args, approvalId, ct);
             }
+            else if (toolName.StartsWith("skill_", StringComparison.Ordinal))
+            {
+                result = await ExecuteSkillToolAsync(toolName, args, ct);
+            }
             else if (toolName.StartsWith("word_", StringComparison.Ordinal))
             {
                 result = await ExecuteWordAsync(toolName, workspaceId, branchId, documentId, args, ct);
             }
             else if (toolName.StartsWith("pdf_", StringComparison.Ordinal))
             {
-                result = await ExecutePdfAsync(toolName, workspaceId, branchId, documentId, args, ct);
+                result = await ExecutePdfAsync(toolName, workspaceId, branchId, documentId, args, approvalId, ct);
             }
             else if (toolName.StartsWith("ppt_", StringComparison.Ordinal))
             {
@@ -632,8 +642,12 @@ public sealed class StudioMcpToolExecutor
         string branchId,
         string documentId,
         JsonElement args,
+        string approvalId,
         CancellationToken ct)
     {
+        var deepResult = await TryExecutePdfDeepToolAsync(toolName, workspaceId, branchId, documentId, args, approvalId, ct);
+        if (deepResult is not null) return deepResult;
+
         object structured = toolName switch
         {
             "pdf_inspect_structure" => await _pdfStore.InspectStructureAsync(documentId, ct),
@@ -811,6 +825,9 @@ public sealed class StudioMcpToolExecutor
         string approvalId,
         CancellationToken ct)
     {
+        var deepResult = await TryExecutePptDeepToolAsync(toolName, workspaceId, branchId, documentId, args, approvalId, ct);
+        if (deepResult is not null) return deepResult;
+
         if (toolName == "ppt_manage_slides")
         {
             var action = GetRequiredString(args, "action");
@@ -1033,7 +1050,8 @@ public sealed class StudioMcpToolExecutor
     public static bool IsToolAllowedForSuite(string toolName, string suiteKind)
     {
         if (toolName.StartsWith("workspace_", StringComparison.Ordinal) ||
-            toolName.StartsWith("git_", StringComparison.Ordinal))
+            toolName.StartsWith("git_", StringComparison.Ordinal) ||
+            toolName.StartsWith("skill_", StringComparison.Ordinal))
         {
             return true;
         }
@@ -1050,7 +1068,9 @@ public sealed class StudioMcpToolExecutor
         "excel_manage_visuals",
         "excel_audit_formulas",
         "excel_query_and_aggregate",
-        "excel_search_and_replace"
+        "excel_search_and_replace",
+        "excel_write_table",
+        "excel_transform_range"
     };
 
     private async Task<CallToolResult> ExecuteExcelAsync(
@@ -1068,7 +1088,30 @@ public sealed class StudioMcpToolExecutor
             return ErrorResult($"Unknown or disallowed MCP tool '{toolName}'.");
         }
 
-        if (toolName is "excel_apply_edits" or "excel_modify_structure" or "excel_manage_visuals")
+        var (cursorId, agentName, cursorColor) = ResolveCursorIdentity(args, _httpContextAccessor.HttpContext);
+
+        // Handle viewport cursor clear actions directly without requiring an active canvas RPC.
+        if (toolName == "workspace_focus_viewport")
+        {
+            var vpAction = GetOptionalString(args, "action", "focus").ToLowerInvariant();
+            if (vpAction is "clear" or "clear_all")
+            {
+                var removed = vpAction == "clear_all"
+                    ? _cursors.ClearWorkspace(workspaceId)
+                    : (_cursors.Remove(workspaceId, cursorId) ? 1 : 0);
+                var remaining = _cursors.ListActive(workspaceId);
+                await _bridge.TryPushEventAsync(workspaceId, "canvas_cursors_sync", new { workspaceId, cursors = remaining }, ct);
+                return OkResult(new { action = vpAction, cursor_id = vpAction == "clear" ? cursorId : null, removed, active_cursors = remaining.Count });
+            }
+        }
+
+        var isMutatingSearch = toolName == "excel_search_and_replace" &&
+                               args.TryGetProperty("dry_run", out var drProp) &&
+                               drProp.ValueKind == JsonValueKind.False;
+        var requiresApprovalCheck = toolName is "excel_apply_edits" or "excel_modify_structure" or "excel_manage_visuals" or "excel_write_table" or "excel_transform_range" ||
+                                    isMutatingSearch;
+
+        if (requiresApprovalCheck)
         {
             var docEntry = await _catalog.GetDocumentAsync(documentId, ct);
             var structureAction = GetOptionalString(args, "action", string.Empty).ToLowerInvariant();
@@ -1101,7 +1144,29 @@ public sealed class StudioMcpToolExecutor
             }
         }
 
-        var rpcResult = await _bridge.InvokeAsync(workspaceId, toolName, args, TimeSpan.FromSeconds(15), ct);
+        // Enrich RPC args with resolved multi-cursor identity and broadcast presence update.
+        var enrichedObj = JsonNode.Parse(args.GetRawText())?.AsObject() ?? new JsonObject();
+        enrichedObj["cursor_id"] = cursorId;
+        enrichedObj["agent_name"] = agentName;
+        enrichedObj["color"] = cursorColor;
+
+        var sheetName = GetNullableString(args, "sheet_name") ?? GetNullableString(args, "new_sheet_name");
+        var anchor = ResolveExcelCursorAnchor(toolName, args);
+        var phase = GetOptionalString(args, "phase", InferExcelCursorPhase(toolName, isMutatingSearch));
+        var statusLabel = GetOptionalString(args, "status_label", BuildFriendlyExcelCursorLabel(toolName, args));
+        var ttlMs = args.TryGetProperty("ttl_ms", out var ttlProp) && ttlProp.TryGetInt32(out var ttlVal)
+            ? ttlVal
+            : CanvasCursorRegistry.DefaultTtlMs;
+
+        _cursors.Upsert(workspaceId, cursorId, documentId, agentName, cursorColor, sheetName, anchor, phase, statusLabel, ttlMs);
+        await _bridge.TryPushEventAsync(
+            workspaceId,
+            "canvas_cursors_sync",
+            new { workspaceId, cursors = _cursors.ListActive(workspaceId) },
+            ct);
+
+        using var enrichedDoc = JsonDocument.Parse(enrichedObj.ToJsonString());
+        var rpcResult = await _bridge.InvokeAsync(workspaceId, toolName, enrichedDoc.RootElement, TimeSpan.FromSeconds(15), ct);
         if (!rpcResult.Ok)
         {
             return ErrorResult(rpcResult.Error ?? "Canvas execution failed.");
@@ -1111,7 +1176,10 @@ public sealed class StudioMcpToolExecutor
             ? JsonNode.Parse(rpcResult.Result.Value.GetRawText())
             : null;
 
-        if (toolName is "excel_apply_edits" or "excel_modify_structure" or "excel_manage_visuals" &&
+        var isHotCommitTool = toolName is "excel_apply_edits" or "excel_modify_structure" or "excel_manage_visuals" or "excel_write_table" or "excel_transform_range" ||
+                              isMutatingSearch;
+
+        if (isHotCommitTool &&
             structuredNode is JsonObject resultObj &&
             resultObj.TryGetPropertyValue("snapshot_json", out var snapshotNode) &&
             snapshotNode?.GetValue<string>() is { Length: > 0 } snapshotJson)
@@ -1126,6 +1194,8 @@ public sealed class StudioMcpToolExecutor
                 var toolTraceJson = JsonSerializer.Serialize(new
                 {
                     tool = toolName,
+                    cursorId,
+                    agentName,
                     status = resultObj["status"]?.GetValue<string>(),
                     appliedCount = resultObj["applied_count"]?.GetValue<int?>()
                 });
@@ -1135,7 +1205,7 @@ public sealed class StudioMcpToolExecutor
                     branchId,
                     documentId,
                     snapshotJson,
-                    author: "agent:mcp",
+                    author: agentName,
                     message: commitMessage,
                     toolTraceJson: toolTraceJson,
                     ct: ct);
@@ -1161,6 +1231,76 @@ public sealed class StudioMcpToolExecutor
         };
     }
 
+    private (string CursorId, string AgentName, string Color) ResolveCursorIdentity(JsonElement args, HttpContext? httpContext)
+    {
+        var cursorId = GetNullableString(args, "cursor_id")
+            ?? NullIfBlank(httpContext?.Request.Headers["X-Agent-Id"].ToString())
+            ?? NullIfBlank(httpContext?.Request.Headers["Mcp-Session-Id"].ToString())
+            ?? "agent:mcp";
+
+        var agentName = GetNullableString(args, "agent_name")
+            ?? NullIfBlank(httpContext?.Request.Headers["X-Agent-Name"].ToString())
+            ?? (string.Equals(cursorId, "agent:mcp", StringComparison.OrdinalIgnoreCase)
+                ? "MCP Agent"
+                : (cursorId.Length <= 24 ? cursorId : cursorId[..24]));
+
+        var preferredColor = GetNullableString(args, "color")
+            ?? NullIfBlank(httpContext?.Request.Headers["X-Agent-Color"].ToString());
+        var color = CanvasCursorRegistry.ResolveColor(cursorId, preferredColor);
+
+        return (cursorId.Trim(), agentName.Trim(), color);
+    }
+
+    private static string? NullIfBlank(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string ResolveExcelCursorAnchor(string toolName, JsonElement args)
+    {
+        if (GetNullableString(args, "anchor") is { } anchor) return anchor;
+        if (GetNullableString(args, "range_a1") is { } rangeA1) return rangeA1;
+        if (GetNullableString(args, "trace_cell_a1") is { } traceCell) return traceCell;
+        if (GetNullableString(args, "start_a1") is { } startA1) return startA1;
+        if (args.TryGetProperty("edits", out var edits) && edits.ValueKind == JsonValueKind.Array && edits.GetArrayLength() > 0)
+        {
+            var first = edits[0].TryGetProperty("a1", out var f) ? f.GetString() : null;
+            var last = edits[edits.GetArrayLength() - 1].TryGetProperty("a1", out var l) ? l.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(first))
+            {
+                return !string.IsNullOrWhiteSpace(last) && last != first ? $"{first}:{last}" : first;
+            }
+        }
+        if (args.TryGetProperty("range_writes", out var rw) && rw.ValueKind == JsonValueKind.Array && rw.GetArrayLength() > 0)
+        {
+            var rwStart = rw[0].TryGetProperty("start_a1", out var s) ? s.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(rwStart)) return rwStart;
+        }
+        return toolName == "excel_inspect_workbook" ? "A1:D6" : "A1";
+    }
+
+    private static string InferExcelCursorPhase(string toolName, bool isMutatingSearch) =>
+        toolName switch
+        {
+            "excel_inspect_workbook" or "excel_read_range" or "excel_audit_formulas" or "excel_query_and_aggregate" => "reading",
+            "excel_search_and_replace" => isMutatingSearch ? "executing" : "reading",
+            _ => "executing"
+        };
+
+    private static string BuildFriendlyExcelCursorLabel(string toolName, JsonElement args) =>
+        toolName switch
+        {
+            "excel_inspect_workbook" => "正在检视工作簿结构",
+            "excel_read_range" => $"正在读取 {GetOptionalString(args, "range_a1", "选区")}",
+            "excel_apply_edits" => "正在批量写入单元格",
+            "excel_modify_structure" => $"正在调整结构：{GetOptionalString(args, "action", "")}",
+            "excel_manage_visuals" => "正在更新条件格式/校验",
+            "excel_audit_formulas" => GetNullableString(args, "trace_cell_a1") is { } tc ? $"正在追踪 {tc} 依赖" : "正在审计公式错误",
+            "excel_query_and_aggregate" => "正在筛选聚合分析",
+            "excel_search_and_replace" => args.TryGetProperty("dry_run", out var d) && d.ValueKind == JsonValueKind.False ? "正在批量查找替换" : "正在检索匹配项",
+            "excel_write_table" => "正在写入结构化数据表",
+            "excel_transform_range" => $"正在执行区域转换：{GetOptionalString(args, "operation", "")}",
+            _ => "正在操作表格"
+        };
+
     private static string BuildFriendlyExcelCommitSummary(string toolName, JsonElement args)
     {
         var sheetName = GetOptionalString(args, "sheet_name", "当前工作表");
@@ -1178,7 +1318,38 @@ public sealed class StudioMcpToolExecutor
                     ? $"更新「{sheetName}」单元格 {span}"
                     : $"更新「{sheetName}」{count} 处单元格{(string.IsNullOrWhiteSpace(span) ? "" : $"（{span}）")}";
             }
+            if (args.TryGetProperty("range_writes", out var rwProp) && rwProp.ValueKind == JsonValueKind.Array)
+            {
+                return $"批量写入「{sheetName}」{rwProp.GetArrayLength()} 个二维区域";
+            }
             return $"更新「{sheetName}」表格内容";
+        }
+
+        if (toolName == "excel_write_table")
+        {
+            var rowCount = args.TryGetProperty("rows", out var rp) && rp.ValueKind == JsonValueKind.Array ? rp.GetArrayLength() : 0;
+            return $"向「{sheetName}」写入数据表（{rowCount} 行）";
+        }
+
+        if (toolName == "excel_transform_range")
+        {
+            var op = GetOptionalString(args, "operation", string.Empty).ToLowerInvariant();
+            var range = GetOptionalString(args, "range_a1", string.Empty);
+            return op switch
+            {
+                "sort" => $"对「{sheetName}」{range} 排序",
+                "deduplicate" => $"对「{sheetName}」{range} 去重",
+                "fill_down" => $"对「{sheetName}」{range} 向下填充",
+                "clear_contents" => $"清空「{sheetName}」{range} 内容",
+                "auto_fit_columns" => $"自适应「{sheetName}」{range} 列宽",
+                _ => $"转换「{sheetName}」{range} 数据"
+            };
+        }
+
+        if (toolName == "excel_search_and_replace")
+        {
+            var q = GetOptionalString(args, "query", string.Empty);
+            return $"在「{sheetName}」批量替换「{q}」";
         }
 
         if (toolName == "excel_modify_structure")
@@ -1192,8 +1363,11 @@ public sealed class StudioMcpToolExecutor
                 "insert_columns" => $"在「{sheetName}」插入 {count} 列",
                 "delete_columns" => $"在「{sheetName}」删除 {count} 列",
                 "add_sheet" => $"新建工作表「{GetOptionalString(args, "new_sheet_name", sheetName)}」",
+                "copy_sheet" => $"复制工作表「{sheetName}」为「{GetOptionalString(args, "target_sheet_name", GetOptionalString(args, "new_sheet_name", "副本"))}」",
                 "delete_sheet" => $"删除工作表「{sheetName}」",
                 "rename_sheet" => $"重命名工作表为「{GetOptionalString(args, "new_sheet_name", sheetName)}」",
+                "merge_cells" => $"合并「{sheetName}」单元格 {GetOptionalString(args, "range_a1", "")}",
+                "unmerge_cells" => $"拆分「{sheetName}」合并单元格 {GetOptionalString(args, "range_a1", "")}",
                 "freeze_panes" => $"设置「{sheetName}」冻结窗格",
                 _ => $"调整「{sheetName}」表格结构"
             };

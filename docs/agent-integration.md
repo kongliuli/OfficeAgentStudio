@@ -1,32 +1,42 @@
-# Office Agent Studio (v0.3) — 真实 Agent 接入与实战验收指南
+# Office Agent Studio (v2.0) — 真实 Agent 接入与实战验收指南
+
+## 0. 独立套件端点与工具总览（共 44 个 MCP 工具）
+
+| 端点 | 工具数 | 组成说明 |
+| :--- | ---: | :--- |
+| `/mcp/excel` | 16 | 4 共享 + 2 Skills + 10 Excel（含 `excel_write_table`、`excel_transform_range`、多光标聚焦） |
+| `/mcp/word` | 13 | 4 共享 + 2 Skills + 7 Word（原生修订、批注、查找替换、章节/表格插入） |
+| `/mcp/pdf` | 16 | 4 共享 + 2 Skills + 10 PDF（物理烘焙导出、页面管理/脱敏、AcroForm、表格提取、视觉读页） |
+| `/mcp/ppt` | 17 | 4 共享 + 2 Skills + 11 PPT（母版建页、形状/媒体管理、表格与原生 OOXML 图表） |
+| `/mcp` | 44 | 全量兼容入口（支持 Streamable HTTP 与 `--stdio` 代理） |
 
 ## 1. 接入本地 Magpie 网关（`localhost:3425`）
 
-先启动 `Studio.Host` 后台工作台并在浏览器打开 `http://localhost:5080/`：
+先启动 `Studio.Host` 后台工作台并在浏览器打开 `http://127.0.0.1:5180/`：
 
 ```powershell
 set "PATH=C:\Program Files\dotnet;C:\Program Files\Git\cmd;%PATH%"
-dotnet run --project "V:\熔铸源码仓\02-源码仓\OfficeAgentStudio\src\Studio.Host\Studio.Host.csproj" --urls http://localhost:5080
+dotnet run --project "V:\ws\active\suites\suite-office-agent\OfficeAgentStudio\src\Studio.Host\Studio.Host.csproj" --urls http://127.0.0.1:5180
 ```
 
 在 Magpie 路由配置中注册 `office-agent-studio`（二选一，推荐 Streamable HTTP 以便按工作区动态过滤工具）：
 
 ```toml
-# 方式 A：Streamable HTTP 直连（推荐）
+# 方式 A：Streamable HTTP 直连（推荐，可替换为 /mcp/excel /mcp/word /mcp/pdf /mcp/ppt）
 [mcp.servers.office-agent-studio]
 transport = "http"
-url = "http://localhost:5080/mcp"
-protocol_version = "2026-07-28"
+url = "http://127.0.0.1:5180/mcp"
+protocol_version = "2025-11-25"
 
 # 方式 B：Stdio 代理模式
 [mcp.servers.office-agent-studio-stdio]
 transport = "stdio"
 command = "C:\\Program Files\\dotnet\\dotnet.exe"
 args = [
-  "V:\\熔铸源码仓\\02-源码仓\\OfficeAgentStudio\\src\\Studio.Host\\bin\\Debug\\net10.0\\Studio.Host.dll",
+  "V:\\ws\\active\\suites\\suite-office-agent\\OfficeAgentStudio\\src\\Studio.Host\\bin\\Debug\\net10.0\\Studio.Host.dll",
   "--stdio",
   "--endpoint",
-  "http://localhost:5080"
+  "http://127.0.0.1:5180"
 ]
 ```
 
@@ -40,30 +50,34 @@ args = [
     "office-agent-studio": {
       "command": "C:\\Program Files\\dotnet\\dotnet.exe",
       "args": [
-        "V:\\熔铸源码仓\\02-源码仓\\OfficeAgentStudio\\src\\Studio.Host\\bin\\Debug\\net10.0\\Studio.Host.dll",
+        "V:\\ws\\active\\suites\\suite-office-agent\\OfficeAgentStudio\\src\\Studio.Host\\bin\\Debug\\net10.0\\Studio.Host.dll",
         "--stdio",
         "--endpoint",
-        "http://localhost:5080"
+        "http://127.0.0.1:5180"
       ]
     }
   }
 }
 ```
 
-若已使用 `scripts/publish-local.ps1` 打包单目录发布版，可将 `command` 直接替换为 `V:\熔铸源码仓\02-源码仓\OfficeAgentStudio\publish\Studio.Host.exe`，`args` 简化为 `["--stdio", "--endpoint", "http://localhost:5080"]`。
+若已使用 `scripts/publish-local.ps1` 打包单目录发布版，可将 `command` 直接替换为 `V:\ws\active\suites\suite-office-agent\OfficeAgentStudio\publish\Studio.Host.exe`，`args` 简化为 `["--stdio", "--endpoint", "http://127.0.0.1:5180"]`。
 
 ---
 
 ## 3. 真实 Agent 高频单文档实战验收清单
 
-1. **Excel 报表清洗与公式自愈**：
+1. **Agent Skills 渐进式披露**：
+   - 调用 `skill_list` 确认返回 4 套内置 Skill（`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`），再调用 `skill_load` 加载正文与引用文档；或在对话输入 `/pdf-deep-analysis` 显式激活。
+2. **Excel 报表清洗、多光标与公式自愈**：
    - 在顶部工具栏导入真实 `.xlsx`，验证 `WorkbookComplexityGuard` 状态与只读锁定提示。
-   - 让 Agent 调用 `excel_inspect_workbook` → `excel_apply_edits` → `excel_audit_formulas`，观察虚拟光标与公式错误自愈。
+   - 让 Agent 调用 `excel_inspect_workbook` → `excel_write_table` / `excel_apply_edits` / `excel_transform_range` → `excel_audit_formulas`，配合 `workspace_focus_viewport`（支持 `cursor_id` / `agent_name` / `color` / `action`）观察多光标 HUD 与选区框。
    - 触发删除行列（`excel_modify_structure`）时验证弹出 SEP-2322 人机审批卡片，点击「批准」后放行。
-2. **Word 合同原生修订与回滚**：
+3. **Word 合同原生修订与回滚**：
    - 上传本地 `.docx` 并在顶部切换至「Word 修订视图」。
    - 让 Agent 调用 `word_inspect_outline` → `word_propose_edit` → `word_manage_comments`，检查红删绿增渲染与右侧审批卡片。
    - 在左侧时间轴对比两个 Commit 的语义 Diff，点击历史节点验证 `.docx` 从冷轨回滚还原。
-3. **PDF 财报阅读与隐写防护**：
-   - 上传本地 `.pdf` 并切换至「PDF 阅读画布」。
-   - 让 Agent 调用 `pdf_inspect_structure` → `pdf_read_pages` → `pdf_annotate_and_highlight`，验证蓝色阅读框滚屏定位与缩放后高亮框零偏移。
+4. **PDF 财报阅读、物理写回与脱敏**：
+   - 上传本地 `.pdf` 并切换至「PDF 阅读画布」，确认懒渲染、可选中文本层与书签大纲。
+   - 让 Agent 调用 `pdf_inspect_structure` → `pdf_read_pages` / `pdf_extract_tables` → `pdf_annotate_and_highlight`，以及 `pdf_inspect_forms`、`pdf_export_baked`、`pdf_manage_pages`（`redact` / 覆写会触发 SEP-2322 审批）。
+5. **PPT 深度编辑与原生图表**：
+   - 上传或创建 `.pptx`，调用 `ppt_create_slide`、`ppt_manage_shapes`、`ppt_manage_media`、`ppt_manage_tables_and_charts`，验证样式继承与图表写入；删除形状或 `clear_all` 会触发 SEP-2322 审批。

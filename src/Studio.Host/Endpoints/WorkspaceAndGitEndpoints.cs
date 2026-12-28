@@ -37,6 +37,91 @@ public static class WorkspaceAndGitEndpoints
             await bridge.AttachCanvasAsync(workspaceId, socket, ctx.RequestAborted);
         });
 
+        app.MapGet("/api/canvas/cursors", (
+            string? workspaceId,
+            WorkspaceStateRegistry state,
+            CanvasCursorRegistry cursorRegistry) =>
+        {
+            var wsId = string.IsNullOrWhiteSpace(workspaceId) ? state.DefaultWorkspaceId : workspaceId.Trim();
+            var cursors = cursorRegistry.ListActive(wsId);
+            return Results.Ok(new { workspaceId = wsId, cursors });
+        });
+
+        app.MapPost("/api/canvas/cursors", async (
+            CanvasCursorsUpsertRequest req,
+            WorkspaceStateRegistry state,
+            CanvasCursorRegistry cursorRegistry,
+            CanvasRpcBridge bridge,
+            CancellationToken ct) =>
+        {
+            var wsId = string.IsNullOrWhiteSpace(req.WorkspaceId) ? state.DefaultWorkspaceId : req.WorkspaceId.Trim();
+
+            if (req.Cursors is { Count: > 0 })
+            {
+                foreach (var item in req.Cursors)
+                {
+                    if (string.IsNullOrWhiteSpace(item.CursorId)) continue;
+                    cursorRegistry.Upsert(
+                        wsId,
+                        item.CursorId,
+                        item.DocumentId,
+                        item.AgentName,
+                        item.Color,
+                        item.SheetName,
+                        item.Anchor ?? "A1",
+                        item.Phase ?? "reading",
+                        item.StatusLabel ?? item.AgentName ?? item.CursorId,
+                        item.TtlMs ?? CanvasCursorRegistry.DefaultTtlMs);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(req.CursorId))
+            {
+                cursorRegistry.Upsert(
+                    wsId,
+                    req.CursorId,
+                    req.DocumentId,
+                    req.AgentName,
+                    req.Color,
+                    req.SheetName,
+                    req.Anchor ?? "A1",
+                    req.Phase ?? "reading",
+                    req.StatusLabel ?? req.AgentName ?? req.CursorId,
+                    req.TtlMs ?? CanvasCursorRegistry.DefaultTtlMs);
+            }
+            else
+            {
+                return Results.BadRequest(new { error = "Provide 'cursorId' or a non-empty 'cursors' list." });
+            }
+
+            var active = cursorRegistry.ListActive(wsId);
+            await bridge.TryPushEventAsync(wsId, "canvas_cursors_sync", new { workspaceId = wsId, cursors = active }, ct);
+            return Results.Ok(new { workspaceId = wsId, cursors = active });
+        });
+
+        app.MapDelete("/api/canvas/cursors", async (
+            string? workspaceId,
+            string? cursorId,
+            WorkspaceStateRegistry state,
+            CanvasCursorRegistry cursorRegistry,
+            CanvasRpcBridge bridge,
+            CancellationToken ct) =>
+        {
+            var wsId = string.IsNullOrWhiteSpace(workspaceId) ? state.DefaultWorkspaceId : workspaceId.Trim();
+            int removed;
+            if (!string.IsNullOrWhiteSpace(cursorId))
+            {
+                removed = cursorRegistry.Remove(wsId, cursorId) ? 1 : 0;
+            }
+            else
+            {
+                removed = cursorRegistry.ClearWorkspace(wsId);
+            }
+
+            var active = cursorRegistry.ListActive(wsId);
+            await bridge.TryPushEventAsync(wsId, "canvas_cursors_sync", new { workspaceId = wsId, cursors = active }, ct);
+            return Results.Ok(new { workspaceId = wsId, removed, cursors = active });
+        });
+
         app.MapGet("/api/git/graph", async (
             string? workspaceId,
             string? documentId,

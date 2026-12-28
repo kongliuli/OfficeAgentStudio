@@ -1,0 +1,129 @@
+/* src/Studio.Host/wwwroot/styles/pdf-deep.css */
+/* Track 3: PDF deep reading, outline sidebar, selectable text layer, and highlight actions */
+
+.pdf-body-grid.has-outline {
+  grid-template-columns: 220px 1fr 270px;
+}
+
+.pdf-outline-pane {
+  padding: 14px 10px;
+  overflow-y: auto;
+  background: var(--bg-canvas);
+  border-right: 1px solid var(--border-soft);
+}
+
+.pdf-outline-pane.hidden {
+  display: none;
+}
+
+.pdf-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pdf-outline-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-main);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pdf-outline-item:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-soft);
+}
+
+.pdf-outline-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  user-select: text;
+  overflow: hidden;
+}
+
+.pdf-page-frame.draw-mode .pdf-text-layer {
+  pointer-events: none;
+  user-select: none;
+}
+
+.pdf-text-span {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  line-height: 1;
+  font-size: 11px;
+  cursor: text;
+  overflow: hidden;
+}
+
+.pdf-text-span::selection {
+  background: rgba(79, 70, 229, 0.28);
+  color: transparent;
+}
+
+.pdf-hl-box {
+  cursor: pointer;
+  transition: box-shadow 0.15s ease;
+}
+
+.pdf-hl-box.selected {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.pdf-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.16);
+}
+
+.pdf-card-head-left,
+.pdf-card-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pdf-hl-del-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.pdf-hl-del-btn:hover {
+  background: rgba(220, 38, 38, 0.1);
+  color: var(--red);
+}
+
+.pdf-quick-hl-btn {
+  position: fixed;
+  z-index: 120;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+}

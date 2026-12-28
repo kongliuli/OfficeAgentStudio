@@ -5,6 +5,7 @@ using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using Studio.Host.Adapters.Pdf;
 using A = DocumentFormat.OpenXml.Drawing;
+using C = DocumentFormat.OpenXml.Drawing.Charts;
 using P = DocumentFormat.OpenXml.Presentation;
 
 namespace Studio.Host.Adapters.Ppt;
@@ -85,11 +86,12 @@ public sealed partial class OpenXmlPptEngine
         var (cx, cy) = GetSlideSizeEmu(presPart.Presentation!);
         var slideParts = GetOrderedSlideParts(presPart);
 
+        var styleResolver = PptStyleResolver.FromPresentation(presPart);
         var slides = new List<PptSlideDetail>();
         var allWarnings = new List<PptLayoutWarning>();
         for (var i = 0; i < slideParts.Count; i++)
         {
-            var detail = BuildSlideDetail(slideParts[i], i + 1, cx, cy);
+            var detail = BuildSlideDetail(slideParts[i], i + 1, cx, cy, presPart);
             slides.Add(detail);
             allWarnings.AddRange(detail.LayoutWarnings);
         }
@@ -101,7 +103,8 @@ public sealed partial class OpenXmlPptEngine
             Math.Round(cy / EmuPerPoint, 2),
             FormatAspectRatio(cx, cy),
             slides,
-            allWarnings);
+            allWarnings,
+            styleResolver.ToThemeInfo());
     }
 
     public PptAuditLayoutResult AuditLayout(string pptxPath)
@@ -409,8 +412,575 @@ public sealed partial class OpenXmlPptEngine
             throw new ArgumentException("Provide ShapeId, InsertBox, or NotesText to edit a slide.");
         }
 
-        var updated = BuildSlideDetail(slidePart, request.SlideNumber, cx, cy);
+        var updated = BuildSlideDetail(slidePart, request.SlideNumber, cx, cy, presPart);
         return new PptEditSlideResult(slideId, request.SlideNumber, targetId, action, updated, updated.LayoutWarnings);
+    }
+
+    public PptCreateSlideResult CreateSlideFromLayout(string pptxPath, PptCreateSlideRequest req)
+    {
+        EnsureFileExists(pptxPath);
+        using var doc = PresentationDocument.Open(pptxPath, isEditable: true);
+        var presPart = GetRequiredPresentationPart(doc);
+        var presentation = presPart.Presentation!;
+        var slideIdList = presentation.SlideIdList ?? presentation.AppendChild(new P.SlideIdList());
+        var slideIds = slideIdList.Elements<P.SlideId>().ToList();
+        var (cx, cy) = GetSlideSizeEmu(presentation);
+
+        var allLayouts = presPart.SlideMasterParts
+            .SelectMany(m => m.SlideLayoutParts)
+            .ToList();
+        if (allLayouts.Count == 0)
+        {
+            throw new InvalidOperationException("Presentation contains no SlideLayoutPart.");
+        }
+
+        var layoutPart = SelectLayoutPart(allLayouts, req.LayoutName);
+        var layoutName = layoutPart.SlideLayout?.CommonSlideData?.Name?.Value
+            ?? layoutPart.SlideLayout?.Type?.ToString()
+            ?? "Layout";
+
+        var newSlidePart = presPart.AddNewPart<SlidePart>();
+        var shapeTree = CreateEmptyShapeTree();
+        var nextId = 2U;
+        var hasTitlePh = false;
+        var hasBodyPh = false;
+        var hasSubPh = false;
+
+        // Clone placeholder shapes from chosen layout when available
+        var layoutShapes = layoutPart.SlideLayout?.CommonSlideData?.ShapeTree?.Elements<P.Shape>();
+        if (layoutShapes is not null)
+        {
+            foreach (var lShape in layoutShapes)
+            {
+                var ph = lShape.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties?
+                    .GetFirstChild<P.PlaceholderShape>();
+                if (ph is null) continue;
+
+                var cloned = (P.Shape)lShape.CloneNode(true);
+                var nvDp = cloned.NonVisualShapeProperties?.NonVisualDrawingProperties;
+                if (nvDp is not null) nvDp.Id = nextId++;
+
+                var phType = ph.Type?.Value;
+                if (phType == P.PlaceholderValues.Title || phType == P.PlaceholderValues.CenteredTitle)
+                {
+                    hasTitlePh = true;
+                    UpdateShapeText(cloned, req.Title ?? string.Empty, null, null);
+                }
+                else if (phType == P.PlaceholderValues.SubTitle)
+                {
+                    hasSubPh = true;
+                    UpdateShapeText(cloned, req.Subtitle ?? req.Body ?? string.Empty, null, null);
+                }
+                else if (phType == P.PlaceholderValues.Body || phType == P.PlaceholderValues.Object)
+                {
+                    hasBodyPh = true;
+                    UpdateShapeText(cloned, req.Body ?? string.Empty, null, null);
+                }
+                else
+                {
+                    // Skip footer/date/slide-number placeholders unless needed
+                    continue;
+                }
+
+                shapeTree.AppendChild(cloned);
+            }
+        }
+
+        // If layout had no placeholders (e.g. Blank), synthesize clean Title / Subtitle / Body shapes
+        if (!hasTitlePh && !string.IsNullOrWhiteSpace(req.Title))
+        {
+            var titleY = !string.IsNullOrWhiteSpace(req.Subtitle) && string.IsNullOrWhiteSpace(req.Body) ? (long)(cy * 0.24) : (long)(cy * 0.07);
+            var titleH = (long)(cy * 0.14);
+            shapeTree.AppendChild(CreateTextBoxShape(nextId++, "Title", (long)(cx * 0.06), titleY, (long)(cx * 0.88), titleH, req.Title!, 30, bold: true));
+        }
+
+        if (!hasSubPh && !string.IsNullOrWhiteSpace(req.Subtitle))
+        {
+            shapeTree.AppendChild(CreateTextBoxShape(nextId++, "Subtitle", (long)(cx * 0.06), (long)(cy * 0.42), (long)(cx * 0.88), (long)(cy * 0.14), req.Subtitle!, 20, bold: false));
+        }
+
+        if (!hasBodyPh && !string.IsNullOrWhiteSpace(req.Body))
+        {
+            shapeTree.AppendChild(CreateTextBoxShape(nextId++, "Body", (long)(cx * 0.06), (long)(cy * 0.24), (long)(cx * 0.88), (long)(cy * 0.62), req.Body!, 18, bold: false));
+        }
+
+        newSlidePart.Slide = new P.Slide(
+            new P.CommonSlideData(shapeTree),
+            new P.ColorMapOverride(new A.MasterColorMapping()));
+        newSlidePart.AddPart(layoutPart);
+        newSlidePart.Slide.Save();
+
+        if (!string.IsNullOrWhiteSpace(req.NotesText))
+        {
+            UpsertSpeakerNotes(newSlidePart, req.NotesText!);
+        }
+
+        var maxSlideId = slideIds.Select(s => s.Id?.Value ?? 255U).DefaultIfEmpty(255U).Max();
+        var newSlideIdElem = new P.SlideId
+        {
+            Id = Math.Max(256U, maxSlideId + 1U),
+            RelationshipId = presPart.GetIdOfPart(newSlidePart)
+        };
+
+        int insertedSlideNumber;
+        if (req.InsertAtSlideNumber is int insertAt && insertAt >= 1 && insertAt <= slideIds.Count)
+        {
+            slideIdList.InsertBefore(newSlideIdElem, slideIds[insertAt - 1]);
+            insertedSlideNumber = insertAt;
+        }
+        else
+        {
+            slideIdList.AppendChild(newSlideIdElem);
+            insertedSlideNumber = slideIds.Count + 1;
+        }
+
+        presentation.Save();
+
+        var totalSlides = slideIdList.Elements<P.SlideId>().Count();
+        var detail = BuildSlideDetail(newSlidePart, insertedSlideNumber, cx, cy, presPart);
+        return new PptCreateSlideResult(detail.SlideId, insertedSlideNumber, layoutName, totalSlides, detail);
+    }
+
+    public PptManageShapesResult ManageShapes(string pptxPath, PptManageShapesRequest req)
+    {
+        EnsureFileExists(pptxPath);
+        using var doc = PresentationDocument.Open(pptxPath, isEditable: true);
+        var presPart = GetRequiredPresentationPart(doc);
+        var (cx, cy) = GetSlideSizeEmu(presPart.Presentation!);
+        var slideParts = GetOrderedSlideParts(presPart);
+        if (req.SlideNumber < 1 || req.SlideNumber > slideParts.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(req.SlideNumber), $"SlideNumber {req.SlideNumber} is out of range (1..{slideParts.Count}).");
+        }
+
+        var slidePart = slideParts[req.SlideNumber - 1];
+        var slideId = $"s{req.SlideNumber:D2}";
+        var shapeTree = slidePart.Slide?.CommonSlideData?.ShapeTree
+            ?? throw new InvalidDataException($"Slide {req.SlideNumber} is missing ShapeTree.");
+        var action = req.Action?.Trim().ToLowerInvariant()
+            ?? throw new ArgumentException("Action is required.", nameof(req));
+
+        string? targetShapeId = req.ShapeId;
+        switch (action)
+        {
+            case "add":
+            {
+                var kind = (req.ShapeKind ?? "rect").Trim().ToLowerInvariant();
+                var preset = kind switch
+                {
+                    "roundrect" or "round_rect" or "rounded_rect" => A.ShapeTypeValues.RoundRectangle,
+                    "ellipse" or "circle" or "oval" => A.ShapeTypeValues.Ellipse,
+                    "textbox" or "text" => A.ShapeTypeValues.Rectangle,
+                    _ => A.ShapeTypeValues.Rectangle
+                };
+                var isTextBox = kind is "textbox" or "text";
+                var (x, y, w, h) = ToEmuBox(req.BBox, cx, cy, 0.12, 0.25, 0.42, 0.45);
+                var nextXmlId = shapeTree.Descendants<P.NonVisualDrawingProperties>()
+                    .Select(n => n.Id?.Value ?? 0U)
+                    .DefaultIfEmpty(1U)
+                    .Max() + 1U;
+                var label = string.IsNullOrWhiteSpace(req.Name)
+                    ? (isTextBox ? $"TextBox {nextXmlId}" : $"Shape {nextXmlId}")
+                    : req.Name!.Trim();
+
+                var spPr = new P.ShapeProperties(
+                    new A.Transform2D(new A.Offset { X = x, Y = y }, new A.Extents { Cx = w, Cy = h }),
+                    new A.PresetGeometry(new A.AdjustValueList()) { Preset = preset });
+
+                if (!string.IsNullOrWhiteSpace(req.FillColorHex))
+                {
+                    SetShapeFill(spPr, req.FillColorHex);
+                }
+                else if (!isTextBox)
+                {
+                    SetShapeFill(spPr, "#2563EB");
+                }
+                else
+                {
+                    SetShapeFill(spPr, "none");
+                }
+
+                if (!string.IsNullOrWhiteSpace(req.BorderColorHex) || req.BorderWidthPt.HasValue)
+                {
+                    SetShapeBorder(spPr, req.BorderColorHex, req.BorderWidthPt);
+                }
+
+                var textBody = new P.TextBody(new A.BodyProperties(), new A.ListStyle());
+                var lines = (req.Text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                var alignVal = ParseTextAlignment(req.Align);
+                var runColorHex = PptStyleResolver.StripHash(req.TextColorHex);
+                var defaultTextColor = runColorHex.Length == 6 ? runColorHex : (isTextBox ? "1E293B" : "FFFFFF");
+
+                foreach (var line in lines)
+                {
+                    var p = new A.Paragraph();
+                    if (alignVal.HasValue)
+                    {
+                        p.AppendChild(new A.ParagraphProperties { Alignment = alignVal.Value });
+                    }
+                    var rPr = new A.RunProperties
+                    {
+                        Language = "en-US",
+                        FontSize = (int)Math.Round(Math.Clamp(req.FontSizePt ?? 16.0, 6, 144) * 100),
+                        Bold = req.Bold ?? false
+                    };
+                    rPr.AppendChild(new A.SolidFill(new A.RgbColorModelHex { Val = defaultTextColor }));
+                    p.AppendChild(new A.Run(rPr, new A.Text(line)));
+                    textBody.AppendChild(p);
+                }
+
+                var nvSpPr = new P.NonVisualShapeProperties(
+                    new P.NonVisualDrawingProperties { Id = nextXmlId, Name = label },
+                    isTextBox
+                        ? new P.NonVisualShapeDrawingProperties { TextBox = true }
+                        : new P.NonVisualShapeDrawingProperties(new A.ShapeLocks { NoGrouping = true }),
+                    new P.ApplicationNonVisualDrawingProperties());
+
+                var newShape = new P.Shape(nvSpPr, spPr, textBody);
+                shapeTree.AppendChild(newShape);
+
+                var allTraversed = TraverseElements(slideId, shapeTree);
+                targetShapeId = allTraversed.FirstOrDefault(t => ReferenceEquals(t.Element, newShape)).ElementId;
+                break;
+            }
+            case "move_resize":
+            {
+                if (string.IsNullOrWhiteSpace(req.ShapeId)) throw new ArgumentException("ShapeId is required for move_resize.");
+                if (req.BBox is null) throw new ArgumentException("BBox is required for move_resize.");
+                var target = LocateElementById(shapeTree, slideId, req.ShapeId!)
+                    ?? throw new KeyNotFoundException($"Shape '{req.ShapeId}' not found on slide {req.SlideNumber}.");
+
+                var (gx, gy, gw, gh) = ToEmuBox(req.BBox, cx, cy, 0.1, 0.1, 0.5, 0.3);
+                var (lx, ly, lw, lh) = target.Affine.InverseMap(gx, gy, gw, gh);
+                var ox = (long)Math.Round(lx);
+                var oy = (long)Math.Round(ly);
+                var w = Math.Max(63_500L, (long)Math.Round(lw));
+                var h = Math.Max(63_500L, (long)Math.Round(lh));
+
+                if (target.Element is P.Shape sh)
+                {
+                    var spPr = sh.ShapeProperties ?? sh.AppendChild(new P.ShapeProperties());
+                    var xfrm = spPr.Transform2D ?? spPr.InsertAt(new A.Transform2D(), 0);
+                    xfrm.Offset = new A.Offset { X = ox, Y = oy };
+                    xfrm.Extents = new A.Extents { Cx = w, Cy = h };
+                }
+                else if (target.Element is P.Picture pic)
+                {
+                    var spPr = pic.ShapeProperties ?? pic.AppendChild(new P.ShapeProperties());
+                    var xfrm = spPr.Transform2D ?? spPr.InsertAt(new A.Transform2D(), 0);
+                    xfrm.Offset = new A.Offset { X = ox, Y = oy };
+                    xfrm.Extents = new A.Extents { Cx = w, Cy = h };
+                }
+                else if (target.Element is P.GraphicFrame gf)
+                {
+                    var xfrm = gf.Transform ?? gf.InsertAt(new P.Transform(), 1);
+                    xfrm.Offset = new A.Offset { X = ox, Y = oy };
+                    xfrm.Extents = new A.Extents { Cx = w, Cy = h };
+                }
+                break;
+            }
+            case "style":
+            {
+                if (string.IsNullOrWhiteSpace(req.ShapeId)) throw new ArgumentException("ShapeId is required for style.");
+                var target = LocateElementById(shapeTree, slideId, req.ShapeId!)
+                    ?? throw new KeyNotFoundException($"Shape '{req.ShapeId}' not found on slide {req.SlideNumber}.");
+                if (target.Element is not P.Shape sh)
+                {
+                    throw new InvalidOperationException($"Element '{req.ShapeId}' does not support shape styling.");
+                }
+
+                var spPr = sh.ShapeProperties ?? sh.AppendChild(new P.ShapeProperties());
+                if (req.FillColorHex is not null)
+                {
+                    SetShapeFill(spPr, req.FillColorHex);
+                }
+                if (req.BorderColorHex is not null || req.BorderWidthPt.HasValue)
+                {
+                    SetShapeBorder(spPr, req.BorderColorHex, req.BorderWidthPt);
+                }
+
+                if (sh.TextBody is not null &&
+                    (req.TextColorHex is not null || req.FontSizePt.HasValue || req.Bold.HasValue || req.Align is not null))
+                {
+                    var alignVal = ParseTextAlignment(req.Align);
+                    var color6 = PptStyleResolver.StripHash(req.TextColorHex);
+                    foreach (var p in sh.TextBody.Elements<A.Paragraph>())
+                    {
+                        if (alignVal.HasValue)
+                        {
+                            var pPr = p.ParagraphProperties ?? p.InsertAt(new A.ParagraphProperties(), 0);
+                            pPr.Alignment = alignVal.Value;
+                        }
+                        foreach (var run in p.Elements<A.Run>())
+                        {
+                            var rPr = run.RunProperties ?? run.InsertAt(new A.RunProperties { Language = "en-US" }, 0);
+                            if (req.FontSizePt.HasValue)
+                            {
+                                rPr.FontSize = (int)Math.Round(Math.Clamp(req.FontSizePt.Value, 6, 144) * 100);
+                            }
+                            if (req.Bold.HasValue)
+                            {
+                                rPr.Bold = req.Bold.Value;
+                            }
+                            if (color6.Length == 6)
+                            {
+                                RemoveFillChildren(rPr);
+                                var ln = rPr.GetFirstChild<A.Outline>();
+                                var sf = new A.SolidFill(new A.RgbColorModelHex { Val = color6 });
+                                if (ln is not null)
+                                {
+                                    rPr.InsertAfter(sf, ln);
+                                }
+                                else
+                                {
+                                    rPr.InsertAt(sf, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+            case "delete":
+            {
+                if (string.IsNullOrWhiteSpace(req.ShapeId)) throw new ArgumentException("ShapeId is required for delete.");
+                var target = LocateElementById(shapeTree, slideId, req.ShapeId!)
+                    ?? throw new KeyNotFoundException($"Shape '{req.ShapeId}' not found on slide {req.SlideNumber}.");
+                target.Element.Remove();
+                break;
+            }
+            case "bring_to_front":
+            {
+                if (string.IsNullOrWhiteSpace(req.ShapeId)) throw new ArgumentException("ShapeId is required for bring_to_front.");
+                var target = LocateElementById(shapeTree, slideId, req.ShapeId!)
+                    ?? throw new KeyNotFoundException($"Shape '{req.ShapeId}' not found on slide {req.SlideNumber}.");
+                var el = target.Element;
+                var parent = target.ParentContainer;
+                el.Remove();
+                parent.AppendChild(el);
+                break;
+            }
+            case "send_to_back":
+            {
+                if (string.IsNullOrWhiteSpace(req.ShapeId)) throw new ArgumentException("ShapeId is required for send_to_back.");
+                var target = LocateElementById(shapeTree, slideId, req.ShapeId!)
+                    ?? throw new KeyNotFoundException($"Shape '{req.ShapeId}' not found on slide {req.SlideNumber}.");
+                var el = target.Element;
+                var parent = target.ParentContainer;
+                el.Remove();
+                var insertAfter = parent.ChildElements
+                    .LastOrDefault(c => c is P.NonVisualGroupShapeProperties or P.GroupShapeProperties);
+                if (insertAfter is not null)
+                {
+                    parent.InsertAfter(el, insertAfter);
+                }
+                else
+                {
+                    parent.InsertAt(el, 0);
+                }
+                break;
+            }
+            case "clear_all":
+            {
+                var toRemove = shapeTree.ChildElements
+                    .Where(c => c is P.Shape or P.Picture or P.GraphicFrame or P.GroupShape or P.ConnectionShape)
+                    .ToList();
+                foreach (var el in toRemove) el.Remove();
+                targetShapeId = null;
+                break;
+            }
+            default:
+                throw new ArgumentException($"Unsupported shape action '{req.Action}'.");
+        }
+
+        slidePart.Slide!.Save();
+        var updated = BuildSlideDetail(slidePart, req.SlideNumber, cx, cy, presPart);
+        return new PptManageShapesResult(action, slideId, req.SlideNumber, targetShapeId, updated);
+    }
+
+    public PptManageMediaResult ManageMedia(string pptxPath, PptManageMediaRequest req)
+    {
+        EnsureFileExists(pptxPath);
+        if (string.IsNullOrWhiteSpace(req.Base64Data))
+        {
+            throw new ArgumentException("Base64Data is required.");
+        }
+
+        var trimmed = req.Base64Data.Trim();
+        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("file://", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("ftp://", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("External image URIs are not allowed; provide base64 image bytes.");
+        }
+
+        var commaIdx = trimmed.IndexOf(',');
+        if (trimmed.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && commaIdx > 0)
+        {
+            trimmed = trimmed[(commaIdx + 1)..].Trim();
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(trimmed);
+        }
+        catch (FormatException ex)
+        {
+            throw new ArgumentException("Invalid base64 image data.", ex);
+        }
+
+        const int maxMediaBytes = 10 * 1024 * 1024;
+        if (bytes.Length == 0 || bytes.Length > maxMediaBytes)
+        {
+            throw new ArgumentException($"Image byte size ({bytes.Length}) must be between 1 byte and 10 MB.");
+        }
+
+        var (detectedContentType, widthPx, heightPx) = DetectImageFormatAndSize(bytes)
+            ?? throw new ArgumentException("Unsupported or invalid image format. Allowed magic bytes: PNG, JPEG, GIF, WebP.");
+
+        using var doc = PresentationDocument.Open(pptxPath, isEditable: true);
+        var presPart = GetRequiredPresentationPart(doc);
+        var (cx, cy) = GetSlideSizeEmu(presPart.Presentation!);
+        var slideParts = GetOrderedSlideParts(presPart);
+        if (req.SlideNumber < 1 || req.SlideNumber > slideParts.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(req.SlideNumber), $"SlideNumber {req.SlideNumber} is out of range (1..{slideParts.Count}).");
+        }
+
+        var slidePart = slideParts[req.SlideNumber - 1];
+        var slideId = $"s{req.SlideNumber:D2}";
+        var shapeTree = slidePart.Slide?.CommonSlideData?.ShapeTree
+            ?? throw new InvalidDataException($"Slide {req.SlideNumber} is missing ShapeTree.");
+        var action = req.Action?.Trim().ToLowerInvariant() ?? "insert";
+
+        var imgPart = detectedContentType switch
+        {
+            "image/png" => slidePart.AddImagePart(ImagePartType.Png),
+            "image/jpeg" => slidePart.AddImagePart(ImagePartType.Jpeg),
+            "image/gif" => slidePart.AddImagePart(ImagePartType.Gif),
+            _ => slidePart.AddNewPart<ImagePart>(detectedContentType)
+        };
+        using (var ms = new MemoryStream(bytes, writable: false))
+        {
+            imgPart.FeedData(ms);
+        }
+        var relId = slidePart.GetIdOfPart(imgPart);
+        var mediaPath = imgPart.Uri.OriginalString.TrimStart('/');
+
+        string shapeId;
+        if (action == "insert")
+        {
+            var (bx, by, bw, bh) = ToEmuBox(req.BBox, cx, cy, 0.15, 0.20, 0.65, 0.75);
+            if (req.PreserveAspectRatio && widthPx is > 0 && heightPx is > 0)
+            {
+                var imgRatio = (double)widthPx.Value / heightPx.Value;
+                var boxRatio = (double)bw / Math.Max(1L, bh);
+                if (imgRatio > boxRatio)
+                {
+                    var nextH = Math.Max(63_500L, (long)Math.Round(bw / imgRatio));
+                    by += (bh - nextH) / 2;
+                    bh = nextH;
+                }
+                else
+                {
+                    var nextW = Math.Max(63_500L, (long)Math.Round(bh * imgRatio));
+                    bx += (bw - nextW) / 2;
+                    bw = nextW;
+                }
+            }
+
+            var nextXmlId = shapeTree.Descendants<P.NonVisualDrawingProperties>()
+                .Select(n => n.Id?.Value ?? 0U)
+                .DefaultIfEmpty(1U)
+                .Max() + 1U;
+            var name = string.IsNullOrWhiteSpace(req.Name) ? $"Picture {nextXmlId}" : req.Name!.Trim();
+
+            var pic = new P.Picture(
+                new P.NonVisualPictureProperties(
+                    new P.NonVisualDrawingProperties { Id = nextXmlId, Name = name },
+                    new P.NonVisualPictureDrawingProperties(new A.PictureLocks { NoChangeAspect = true }),
+                    new P.ApplicationNonVisualDrawingProperties()),
+                new P.BlipFill(
+                    new A.Blip { Embed = relId },
+                    new A.Stretch(new A.FillRectangle())),
+                new P.ShapeProperties(
+                    new A.Transform2D(
+                        new A.Offset { X = bx, Y = by },
+                        new A.Extents { Cx = bw, Cy = bh }),
+                    new A.PresetGeometry(new A.AdjustValueList()) { Preset = A.ShapeTypeValues.Rectangle }));
+
+            shapeTree.AppendChild(pic);
+            slidePart.Slide!.Save();
+            shapeId = TraverseElements(slideId, shapeTree).First(t => ReferenceEquals(t.Element, pic)).ElementId;
+        }
+        else if (action == "replace")
+        {
+            if (string.IsNullOrWhiteSpace(req.TargetShapeId))
+            {
+                throw new ArgumentException("TargetShapeId is required for replace.");
+            }
+            var target = LocateElementById(shapeTree, slideId, req.TargetShapeId!)
+                ?? throw new KeyNotFoundException($"Media shape '{req.TargetShapeId}' not found on slide {req.SlideNumber}.");
+
+            if (target.Element is P.Picture pic)
+            {
+                var blipFill = pic.BlipFill ?? pic.InsertAt(new P.BlipFill(), 1);
+                var blip = blipFill.Blip ?? blipFill.InsertAt(new A.Blip(), 0);
+                blip.Embed = relId;
+            }
+            else if (target.Element is P.Shape sh)
+            {
+                var spPr = sh.ShapeProperties ?? sh.AppendChild(new P.ShapeProperties());
+                RemoveFillChildren(spPr);
+                var newFill = new A.BlipFill(new A.Blip { Embed = relId }, new A.Stretch(new A.FillRectangle()));
+                InsertFillInOrder(spPr, newFill);
+            }
+            else
+            {
+                throw new InvalidOperationException($"Target '{req.TargetShapeId}' is not a picture or shape.");
+            }
+
+            slidePart.Slide!.Save();
+            shapeId = target.ElementId;
+        }
+        else
+        {
+            throw new ArgumentException($"Unsupported media action '{req.Action}'. Use insert or replace.");
+        }
+
+        var updated = BuildSlideDetail(slidePart, req.SlideNumber, cx, cy, presPart);
+        return new PptManageMediaResult(
+            action,
+            slideId,
+            req.SlideNumber,
+            shapeId,
+            mediaPath,
+            detectedContentType,
+            bytes.Length,
+            widthPx,
+            heightPx,
+            updated);
+    }
+
+    public PptManageTableOrChartResult ManageTableOrChart(string pptxPath, PptManageTableOrChartRequest req)
+    {
+        EnsureFileExists(pptxPath);
+        using var doc = PresentationDocument.Open(pptxPath, isEditable: true);
+        var presPart = GetRequiredPresentationPart(doc);
+        var (cx, cy) = GetSlideSizeEmu(presPart.Presentation!);
+        var slideParts = GetOrderedSlideParts(presPart);
+        if (req.SlideNumber < 1 || req.SlideNumber > slideParts.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(req.SlideNumber), $"SlideNumber {req.SlideNumber} is out of range (1..{slideParts.Count}).");
+        }
+
+        var slidePart = slideParts[req.SlideNumber - 1];
+        var slideId = $"s{req.SlideNumber:D2}";
+        var res = PptChartTableEngine.Execute(slidePart, slideId, req.SlideNumber, cx, cy, req);
+        var updated = BuildSlideDetail(slidePart, req.SlideNumber, cx, cy, presPart);
+        return res with { UpdatedSlide = updated };
     }
 
     public PptManageSlidesResult ManageSlides(string pptxPath, PptManageSlidesRequest request)
@@ -677,6 +1247,13 @@ public sealed partial class OpenXmlPptEngine
         public (double X, double Y, double W, double H) Map(double x, double y, double w, double h) =>
             (OffsetX + x * ScaleX, OffsetY + y * ScaleY, w * ScaleX, h * ScaleY);
 
+        public (double X, double Y, double W, double H) InverseMap(double gx, double gy, double gw, double gh)
+        {
+            var sx = Math.Abs(ScaleX) > 1e-9 ? ScaleX : 1.0;
+            var sy = Math.Abs(ScaleY) > 1e-9 ? ScaleY : 1.0;
+            return ((gx - OffsetX) / sx, (gy - OffsetY) / sy, gw / sx, gh / sy);
+        }
+
         public GroupAffine ComposeChild(A.TransformGroup? grpXfrm)
         {
             if (grpXfrm is null) return this;
@@ -704,20 +1281,212 @@ public sealed partial class OpenXmlPptEngine
         }
     }
 
-    private static PptSlideDetail BuildSlideDetail(SlidePart slidePart, int slideNumber, long cx, long cy)
+    private enum SlideElementKind { Shape, Picture, Table, Chart }
+
+    private readonly record struct TraversedElement(
+        string ElementId,
+        SlideElementKind Kind,
+        OpenXmlElement Element,
+        OpenXmlCompositeElement ParentContainer,
+        GroupAffine Affine,
+        int ShapeIndex,
+        int TableIndex,
+        int ChartIndex);
+
+    private static List<TraversedElement> TraverseElements(string slideId, P.ShapeTree shapeTree)
+    {
+        var list = new List<TraversedElement>();
+        var shIndex = 0;
+        var tblIndex = 0;
+        var chartIndex = 0;
+        TraverseElementsRecursive(slideId, shapeTree, GroupAffine.Identity, ref shIndex, ref tblIndex, ref chartIndex, list);
+        return list;
+    }
+
+    private static void TraverseElementsRecursive(
+        string slideId,
+        OpenXmlCompositeElement container,
+        GroupAffine affine,
+        ref int shIndex,
+        ref int tblIndex,
+        ref int chartIndex,
+        List<TraversedElement> output)
+    {
+        foreach (var child in container.ChildElements)
+        {
+            if (child is P.Shape shape)
+            {
+                shIndex++;
+                output.Add(new TraversedElement($"{slideId}_sh{shIndex:D3}", SlideElementKind.Shape, shape, container, affine, shIndex, tblIndex, chartIndex));
+            }
+            else if (child is P.GraphicFrame gf)
+            {
+                if (gf.Descendants<A.Table>().Any())
+                {
+                    tblIndex++;
+                    output.Add(new TraversedElement($"{slideId}_tbl{tblIndex:D3}", SlideElementKind.Table, gf, container, affine, shIndex, tblIndex, chartIndex));
+                }
+                else if (gf.Descendants<C.ChartReference>().Any())
+                {
+                    chartIndex++;
+                    output.Add(new TraversedElement($"{slideId}_cht{chartIndex:D3}", SlideElementKind.Chart, gf, container, affine, shIndex, tblIndex, chartIndex));
+                }
+            }
+            else if (child is P.Picture pic)
+            {
+                shIndex++;
+                output.Add(new TraversedElement($"{slideId}_pic{shIndex:D3}", SlideElementKind.Picture, pic, container, affine, shIndex, tblIndex, chartIndex));
+            }
+            else if (child is P.GroupShape group)
+            {
+                var nextAffine = affine.ComposeChild(group.GroupShapeProperties?.TransformGroup);
+                TraverseElementsRecursive(slideId, group, nextAffine, ref shIndex, ref tblIndex, ref chartIndex, output);
+            }
+        }
+    }
+
+    private static PptSlideDetail BuildSlideDetail(SlidePart slidePart, int slideNumber, long cx, long cy, PresentationPart? presPart = null)
     {
         var slideId = $"s{slideNumber:D2}";
         var shapeTree = slidePart.Slide?.CommonSlideData?.ShapeTree;
         var shapes = new List<PptShapeRecord>();
+        var styleResolver = PptStyleResolver.FromPresentation(presPart, slidePart);
 
         if (shapeTree is not null)
         {
-            var shIndex = 0;
-            var tblIndex = 0;
-            CollectElementsRecursive(slidePart, slideId, shapeTree.ChildElements, GroupAffine.Identity, cx, cy, ref shIndex, ref tblIndex, shapes);
+            foreach (var item in TraverseElements(slideId, shapeTree))
+            {
+                switch (item.Kind)
+                {
+                    case SlideElementKind.Shape:
+                    {
+                        var shape = (P.Shape)item.Element;
+                        var name = shape.NonVisualShapeProperties?.NonVisualDrawingProperties?.Name?.Value ?? $"Shape {item.ShapeIndex}";
+                        var phStyle = styleResolver.ResolvePlaceholder(slidePart, shape);
+                        var xfrm = shape.ShapeProperties?.Transform2D ?? phStyle.Transform;
+                        var bbox = ExtractBBoxMapped(xfrm, item.Affine, cx, cy);
+                        var text = ExtractTextBodyPlainText(shape.TextBody);
+                        var (rawFontPt, rawBold, hasExplicitFont, hasExplicitBold) = ExtractFontInfoDetailed(shape.TextBody);
+                        var fontPt = hasExplicitFont ? rawFontPt : (phStyle.FontSizePt ?? 18.0);
+                        var bold = hasExplicitBold ? rawBold : (phStyle.Bold ?? false);
+
+                        var fillColorHex = styleResolver.ResolveColor(shape.ShapeProperties);
+                        var fillHex = fillColorHex is not null ? PptStyleResolver.StripHash(fillColorHex) : null;
+                        var outline = shape.ShapeProperties?.GetFirstChild<A.Outline>();
+                        var borderColorHex = outline is not null && outline.GetFirstChild<A.NoFill>() is null
+                            ? styleResolver.ResolveColor(outline)
+                            : null;
+                        double? borderWidthPt = outline?.Width?.Value is int bw && bw > 0 && outline.GetFirstChild<A.NoFill>() is null
+                            ? Math.Round(bw / EmuPerPoint, 2)
+                            : null;
+                        var isRoundedRect = shape.ShapeProperties?.GetFirstChild<A.PresetGeometry>()?.Preset?.Value == A.ShapeTypeValues.RoundRectangle;
+
+                        var textColorWithHash = ExtractTextColorHex(shape.TextBody, styleResolver) ?? phStyle.TextColorHex;
+                        var textColorHex = textColorWithHash is not null ? PptStyleResolver.StripHash(textColorWithHash) : null;
+                        var textAlign = ExtractTextAlign(shape.TextBody) ?? phStyle.Align;
+                        var paragraphs = ExtractRichParagraphs(shape.TextBody, styleResolver, phStyle);
+
+                        var shapeBlipEmbed = shape.ShapeProperties?.GetFirstChild<A.BlipFill>()?.Blip?.Embed?.Value;
+                        var imgPath = ResolveMediaPartPath(slidePart, shapeBlipEmbed);
+
+                        shapes.Add(new PptShapeRecord(
+                            item.ElementId,
+                            name,
+                            !string.IsNullOrEmpty(imgPath) && string.IsNullOrWhiteSpace(text) ? "picture" : "textbox",
+                            bbox,
+                            text,
+                            fontPt,
+                            bold,
+                            fillHex,
+                            ComputeShortHash(text),
+                            TableRows: null,
+                            ImagePath: imgPath,
+                            TextColorHex: textColorHex,
+                            TextAlign: textAlign,
+                            Paragraphs: paragraphs,
+                            FillColorHex: fillColorHex,
+                            BorderColorHex: borderColorHex,
+                            BorderWidthPt: borderWidthPt,
+                            IsRoundedRect: isRoundedRect));
+                        break;
+                    }
+                    case SlideElementKind.Table:
+                    {
+                        var gf = (P.GraphicFrame)item.Element;
+                        var table = gf.Descendants<A.Table>().FirstOrDefault();
+                        if (table is null) break;
+                        var name = gf.NonVisualGraphicFrameProperties?.NonVisualDrawingProperties?.Name?.Value ?? $"Table {item.TableIndex}";
+                        var bbox = ExtractBBoxMapped(gf.Transform, item.Affine, cx, cy);
+                        var rows = new List<IReadOnlyList<string>>();
+                        foreach (var tr in table.Elements<A.TableRow>())
+                        {
+                            var cells = tr.Elements<A.TableCell>()
+                                .Select(tc => ExtractDrawingText(tc.TextBody))
+                                .ToList();
+                            rows.Add(cells);
+                        }
+                        var flatText = string.Join('\n', rows.Select(r => string.Join(" | ", r)));
+                        shapes.Add(new PptShapeRecord(
+                            item.ElementId,
+                            name,
+                            "table",
+                            bbox,
+                            flatText,
+                            12.0,
+                            false,
+                            null,
+                            ComputeShortHash(flatText),
+                            rows));
+                        break;
+                    }
+                    case SlideElementKind.Chart:
+                    {
+                        var gf = (P.GraphicFrame)item.Element;
+                        var name = gf.NonVisualGraphicFrameProperties?.NonVisualDrawingProperties?.Name?.Value ?? $"Chart {item.ChartIndex}";
+                        var bbox = ExtractBBoxMapped(gf.Transform, item.Affine, cx, cy);
+                        var chartData = PptChartTableEngine.TryReadChartDataFromFrame(slidePart, gf);
+                        var chartLabel = chartData?.Title ?? name;
+                        shapes.Add(new PptShapeRecord(
+                            item.ElementId,
+                            name,
+                            "chart",
+                            bbox,
+                            chartLabel,
+                            12.0,
+                            false,
+                            null,
+                            ComputeShortHash(chartLabel),
+                            Chart: chartData));
+                        break;
+                    }
+                    case SlideElementKind.Picture:
+                    {
+                        var pic = (P.Picture)item.Element;
+                        var name = pic.NonVisualPictureProperties?.NonVisualDrawingProperties?.Name?.Value ?? $"Picture {item.ShapeIndex}";
+                        var bbox = ExtractBBoxMapped(pic.ShapeProperties?.Transform2D, item.Affine, cx, cy);
+                        var embedId = pic.BlipFill?.Blip?.Embed?.Value;
+                        var imgPath = ResolveMediaPartPath(slidePart, embedId);
+                        shapes.Add(new PptShapeRecord(
+                            item.ElementId,
+                            name,
+                            "picture",
+                            bbox,
+                            string.Empty,
+                            0,
+                            false,
+                            null,
+                            ComputeShortHash(name),
+                            TableRows: null,
+                            ImagePath: imgPath));
+                        break;
+                    }
+                }
+            }
         }
 
-        var (bgColorHex, bgImagePath) = ExtractSlideBackground(slidePart);
+        var (bgColorHex, bgImagePath) = ExtractSlideBackground(slidePart, styleResolver);
+        var layoutName = slidePart.SlideLayoutPart?.SlideLayout?.CommonSlideData?.Name?.Value
+            ?? slidePart.SlideLayoutPart?.SlideLayout?.Type?.ToString();
 
         var title = shapes
             .Where(s => s.Kind == "textbox" && !string.IsNullOrWhiteSpace(s.Text))
@@ -740,110 +1509,8 @@ public sealed partial class OpenXmlPptEngine
             shapes,
             warnings,
             bgColorHex,
-            bgImagePath);
-    }
-
-    private static void CollectElementsRecursive(
-        SlidePart slidePart,
-        string slideId,
-        OpenXmlElementList elements,
-        GroupAffine affine,
-        long cx,
-        long cy,
-        ref int shIndex,
-        ref int tblIndex,
-        List<PptShapeRecord> shapes)
-    {
-        foreach (var child in elements)
-        {
-            if (child is P.Shape shape)
-            {
-                shIndex++;
-                var id = $"{slideId}_sh{shIndex:D3}";
-                var name = shape.NonVisualShapeProperties?.NonVisualDrawingProperties?.Name?.Value ?? $"Shape {shIndex}";
-                var bbox = ExtractBBoxMapped(shape.ShapeProperties?.Transform2D, affine, cx, cy);
-                var text = ExtractTextBodyPlainText(shape.TextBody);
-                var (fontPt, bold) = ExtractFontInfo(shape.TextBody);
-                var fillHex = shape.ShapeProperties?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
-                var textColorHex = ExtractTextColorHex(shape.TextBody);
-                var textAlign = ExtractTextAlign(shape.TextBody);
-                var shapeBlipEmbed = shape.ShapeProperties?.GetFirstChild<A.BlipFill>()?.Blip?.Embed?.Value;
-                var imgPath = ResolveMediaPartPath(slidePart, shapeBlipEmbed);
-
-                shapes.Add(new PptShapeRecord(
-                    id,
-                    name,
-                    !string.IsNullOrEmpty(imgPath) && string.IsNullOrWhiteSpace(text) ? "picture" : "textbox",
-                    bbox,
-                    text,
-                    fontPt,
-                    bold,
-                    fillHex,
-                    ComputeShortHash(text),
-                    TableRows: null,
-                    ImagePath: imgPath,
-                    TextColorHex: textColorHex,
-                    TextAlign: textAlign));
-            }
-            else if (child is P.GraphicFrame gf)
-            {
-                var table = gf.Descendants<A.Table>().FirstOrDefault();
-                if (table is null) continue;
-
-                tblIndex++;
-                var id = $"{slideId}_tbl{tblIndex:D3}";
-                var name = gf.NonVisualGraphicFrameProperties?.NonVisualDrawingProperties?.Name?.Value ?? $"Table {tblIndex}";
-                var bbox = ExtractBBoxMapped(gf.Transform, affine, cx, cy);
-
-                var rows = new List<IReadOnlyList<string>>();
-                foreach (var tr in table.Elements<A.TableRow>())
-                {
-                    var cells = tr.Elements<A.TableCell>()
-                        .Select(tc => ExtractDrawingText(tc.TextBody))
-                        .ToList();
-                    rows.Add(cells);
-                }
-
-                var flatText = string.Join('\n', rows.Select(r => string.Join(" | ", r)));
-                shapes.Add(new PptShapeRecord(
-                    id,
-                    name,
-                    "table",
-                    bbox,
-                    flatText,
-                    12.0,
-                    false,
-                    null,
-                    ComputeShortHash(flatText),
-                    rows));
-            }
-            else if (child is P.Picture pic)
-            {
-                shIndex++;
-                var id = $"{slideId}_pic{shIndex:D3}";
-                var name = pic.NonVisualPictureProperties?.NonVisualDrawingProperties?.Name?.Value ?? $"Picture {shIndex}";
-                var bbox = ExtractBBoxMapped(pic.ShapeProperties?.Transform2D, affine, cx, cy);
-                var embedId = pic.BlipFill?.Blip?.Embed?.Value;
-                var imgPath = ResolveMediaPartPath(slidePart, embedId);
-                shapes.Add(new PptShapeRecord(
-                    id,
-                    name,
-                    "picture",
-                    bbox,
-                    string.Empty,
-                    0,
-                    false,
-                    null,
-                    ComputeShortHash(name),
-                    TableRows: null,
-                    ImagePath: imgPath));
-            }
-            else if (child is P.GroupShape group)
-            {
-                var nextAffine = affine.ComposeChild(group.GroupShapeProperties?.TransformGroup);
-                CollectElementsRecursive(slidePart, slideId, group.ChildElements, nextAffine, cx, cy, ref shIndex, ref tblIndex, shapes);
-            }
-        }
+            bgImagePath,
+            layoutName);
     }
 
     private static NormalizedBBox ExtractBBoxMapped(A.Transform2D? xfrm, GroupAffine affine, long slideCx, long slideCy)
@@ -889,48 +1556,87 @@ public sealed partial class OpenXmlPptEngine
         return null;
     }
 
-    private static (string? ColorHex, string? ImagePath) ExtractSlideBackground(SlidePart slidePart)
+    private static (string? ColorHex, string? ImagePath) ExtractSlideBackground(SlidePart slidePart, PptStyleResolver styleResolver)
     {
         var bg = slidePart.Slide?.CommonSlideData?.Background;
-        var res = ExtractBackgroundFromElement(slidePart, bg);
+        var res = ExtractBackgroundFromElement(slidePart, bg, styleResolver);
         if (res.ColorHex is not null || res.ImagePath is not null) return res;
 
         if (slidePart.SlideLayoutPart is not null)
         {
-            var layoutRes = ExtractBackgroundFromElement(slidePart.SlideLayoutPart, slidePart.SlideLayoutPart.SlideLayout?.CommonSlideData?.Background);
+            var layoutRes = ExtractBackgroundFromElement(slidePart.SlideLayoutPart, slidePart.SlideLayoutPart.SlideLayout?.CommonSlideData?.Background, styleResolver);
             if (layoutRes.ColorHex is not null || layoutRes.ImagePath is not null) return layoutRes;
         }
 
         var masterPart = slidePart.SlideLayoutPart?.SlideMasterPart;
         if (masterPart is not null)
         {
-            var masterRes = ExtractBackgroundFromElement(masterPart, masterPart.SlideMaster?.CommonSlideData?.Background);
+            var masterRes = ExtractBackgroundFromElement(masterPart, masterPart.SlideMaster?.CommonSlideData?.Background, styleResolver);
             if (masterRes.ColorHex is not null || masterRes.ImagePath is not null) return masterRes;
         }
 
         return (null, null);
     }
 
-    private static (string? ColorHex, string? ImagePath) ExtractBackgroundFromElement(OpenXmlPartContainer container, P.Background? bg)
+    private static (string? ColorHex, string? ImagePath) ExtractBackgroundFromElement(OpenXmlPartContainer container, P.Background? bg, PptStyleResolver styleResolver)
     {
         var props = bg?.BackgroundProperties;
         if (props is null) return (null, null);
 
-        var solid = props.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+        var solidWithHash = styleResolver.ResolveColor(props);
+        var solid = solidWithHash is not null ? PptStyleResolver.StripHash(solidWithHash) : null;
         var blipEmbed = props.GetFirstChild<A.BlipFill>()?.Blip?.Embed?.Value;
         var imgPath = ResolveMediaPartPath(container, blipEmbed);
         return (solid, imgPath);
     }
 
-    private static string? ExtractTextColorHex(P.TextBody? textBody)
+    private static string? ExtractTextColorHex(P.TextBody? textBody, PptStyleResolver styleResolver)
     {
         if (textBody is null) return null;
         foreach (var run in textBody.Descendants<A.Run>())
         {
-            var hex = run.RunProperties?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+            var hex = styleResolver.ResolveColor(run.RunProperties);
             if (!string.IsNullOrWhiteSpace(hex)) return hex;
         }
         return null;
+    }
+
+    private static IReadOnlyList<PptRichParagraph> ExtractRichParagraphs(
+        P.TextBody? textBody,
+        PptStyleResolver styleResolver,
+        PptStyleResolver.ResolvedPlaceholderStyle phStyle)
+    {
+        if (textBody is null) return [];
+        var result = new List<PptRichParagraph>();
+
+        foreach (var para in textBody.Elements<A.Paragraph>())
+        {
+            var pPr = para.ParagraphProperties;
+            var level = pPr?.Level?.Value ?? 0;
+            var align = PptStyleResolver.MapAlignment(pPr?.Alignment?.Value) ?? phStyle.Align ?? "left";
+            var charBullet = pPr?.GetFirstChild<A.CharacterBullet>()?.Char?.Value;
+            var hasAutoNum = pPr?.GetFirstChild<A.AutoNumberedBullet>() is not null;
+            var isBullet = !string.IsNullOrEmpty(charBullet) || hasAutoNum;
+            string? bulletChar = !string.IsNullOrEmpty(charBullet) ? charBullet : (hasAutoNum ? "•" : null);
+
+            var runs = new List<PptTextRun>();
+            foreach (var r in para.Elements<A.Run>())
+            {
+                var rPr = r.RunProperties;
+                var txt = r.Text?.Text ?? string.Empty;
+                var bold = rPr?.Bold?.Value ?? phStyle.Bold ?? false;
+                var italic = rPr?.Italic?.Value ?? false;
+                double? fs = rPr?.FontSize?.Value is int f && f > 0
+                    ? Math.Round(f / 100.0, 1)
+                    : phStyle.FontSizePt;
+                var color = styleResolver.ResolveColor(rPr) ?? phStyle.TextColorHex;
+                runs.Add(new PptTextRun(txt, bold, italic, fs, color));
+            }
+
+            result.Add(new PptRichParagraph(runs, level, isBullet, bulletChar, align));
+        }
+
+        return result;
     }
 
     private static string? ExtractTextAlign(P.TextBody? textBody)
@@ -1052,26 +1758,20 @@ public sealed partial class OpenXmlPptEngine
         return warnings;
     }
 
-    private static P.Shape? LocateShapeById(P.ShapeTree shapeTree, string slideId, string targetShapeId)
+    private static TraversedElement? LocateElementById(P.ShapeTree shapeTree, string slideId, string targetShapeId)
     {
-        var shIndex = 0;
-        foreach (var child in shapeTree.ChildElements)
+        foreach (var item in TraverseElements(slideId, shapeTree))
         {
-            if (child is P.Shape shape)
+            if (item.ElementId.Equals(targetShapeId, StringComparison.Ordinal))
             {
-                shIndex++;
-                if ($"{slideId}_sh{shIndex:D3}".Equals(targetShapeId, StringComparison.Ordinal))
-                {
-                    return shape;
-                }
-            }
-            else if (child is P.Picture)
-            {
-                shIndex++;
+                return item;
             }
         }
         return null;
     }
+
+    private static P.Shape? LocateShapeById(P.ShapeTree shapeTree, string slideId, string targetShapeId) =>
+        LocateElementById(shapeTree, slideId, targetShapeId)?.Element as P.Shape;
 
     private static void UpdateShapeText(P.Shape shape, string newText, double? fontSizePt, bool? bold)
     {
@@ -1082,24 +1782,65 @@ public sealed partial class OpenXmlPptEngine
             shape.AppendChild(textBody);
         }
 
-        var templateRPr = textBody.Descendants<A.RunProperties>().FirstOrDefault()?.CloneNode(true) as A.RunProperties;
-        textBody.RemoveAllChildren<A.Paragraph>();
-
+        var existingParas = textBody.Elements<A.Paragraph>().ToList();
+        var fallbackPPr = existingParas.LastOrDefault()?.ParagraphProperties?.CloneNode(true) as A.ParagraphProperties;
+        var fallbackRPr = textBody.Descendants<A.RunProperties>().FirstOrDefault()?.CloneNode(true) as A.RunProperties;
         var lines = newText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        foreach (var line in lines)
-        {
-            var rPr = templateRPr?.CloneNode(true) as A.RunProperties ?? new A.RunProperties { Language = "en-US" };
-            if (fontSizePt.HasValue)
-            {
-                rPr.FontSize = (int)Math.Round(Math.Clamp(fontSizePt.Value, 6, 144) * 100);
-            }
-            if (bold.HasValue)
-            {
-                rPr.Bold = bold.Value;
-            }
 
-            textBody.AppendChild(new A.Paragraph(new A.Run(rPr, new A.Text(line))));
+        for (var i = 0; i < lines.Length; i++)
+        {
+            A.RunProperties rPr;
+            if (i < existingParas.Count)
+            {
+                var para = existingParas[i];
+                var paraRPr = para.Elements<A.Run>().FirstOrDefault()?.RunProperties?.CloneNode(true) as A.RunProperties
+                    ?? fallbackRPr?.CloneNode(true) as A.RunProperties
+                    ?? new A.RunProperties { Language = "en-US" };
+                rPr = ApplyRunOverrides(paraRPr, fontSizePt, bold);
+
+                var endPPr = para.GetFirstChild<A.EndParagraphRunProperties>()?.CloneNode(true);
+                var toRemove = para.ChildElements
+                    .Where(c => c is not A.ParagraphProperties)
+                    .ToList();
+                foreach (var node in toRemove) node.Remove();
+
+                para.AppendChild(new A.Run(rPr, new A.Text(lines[i])));
+                if (endPPr is not null) para.AppendChild(endPPr);
+            }
+            else
+            {
+                rPr = ApplyRunOverrides(
+                    fallbackRPr?.CloneNode(true) as A.RunProperties ?? new A.RunProperties { Language = "en-US" },
+                    fontSizePt,
+                    bold);
+                var newPara = new A.Paragraph();
+                if (fallbackPPr is not null)
+                {
+                    newPara.AppendChild(fallbackPPr.CloneNode(true));
+                }
+                newPara.AppendChild(new A.Run(rPr, new A.Text(lines[i])));
+                textBody.AppendChild(newPara);
+            }
         }
+
+        // Remove excess trailing paragraphs when new text has fewer lines
+        for (var i = lines.Length; i < existingParas.Count; i++)
+        {
+            existingParas[i].Remove();
+        }
+    }
+
+    private static A.RunProperties ApplyRunOverrides(A.RunProperties rPr, double? fontSizePt, bool? bold)
+    {
+        if (fontSizePt.HasValue)
+        {
+            rPr.FontSize = (int)Math.Round(Math.Clamp(fontSizePt.Value, 6, 144) * 100);
+        }
+        if (bold.HasValue)
+        {
+            rPr.Bold = bold.Value;
+        }
+        return rPr;
     }
 
     private static void UpdateTableCellText(
@@ -1111,7 +1852,7 @@ public sealed partial class OpenXmlPptEngine
         double? fontSizePt,
         bool? bold)
     {
-        var tables = shapeTree.Elements<P.GraphicFrame>()
+        var tables = shapeTree.Descendants<P.GraphicFrame>()
             .Select(gf => gf.Descendants<A.Table>().FirstOrDefault())
             .Where(t => t is not null)
             .Cast<A.Table>()
@@ -1435,13 +2176,228 @@ public sealed partial class OpenXmlPptEngine
             .Select(p => string.Concat(p.Descendants<A.Text>().Select(t => t.Text))));
     }
 
+    private static (double FontSizePt, bool Bold, bool HasExplicitFont, bool HasExplicitBold) ExtractFontInfoDetailed(P.TextBody? textBody)
+    {
+        if (textBody is null) return (18.0, false, false, false);
+        var firstRPr = textBody.Descendants<A.RunProperties>().FirstOrDefault();
+        var hasFont = firstRPr?.FontSize?.Value is int fs && fs > 0;
+        var fontPt = hasFont ? Math.Round(firstRPr!.FontSize!.Value / 100.0, 1) : 18.0;
+        var hasBold = firstRPr?.Bold is not null;
+        var bold = firstRPr?.Bold?.Value == true;
+        return (fontPt, bold, hasFont, hasBold);
+    }
+
+    private static SlideLayoutPart SelectLayoutPart(IReadOnlyList<SlideLayoutPart> layouts, string? requestedName)
+    {
+        if (!string.IsNullOrWhiteSpace(requestedName))
+        {
+            var req = requestedName.Trim();
+            var exact = layouts.FirstOrDefault(l =>
+                string.Equals(l.SlideLayout?.CommonSlideData?.Name?.Value, req, StringComparison.OrdinalIgnoreCase));
+            if (exact is not null) return exact;
+
+            var contains = layouts.FirstOrDefault(l =>
+                (l.SlideLayout?.CommonSlideData?.Name?.Value ?? string.Empty).Contains(req, StringComparison.OrdinalIgnoreCase) ||
+                (l.SlideLayout?.Type?.ToString() ?? string.Empty).Contains(req, StringComparison.OrdinalIgnoreCase));
+            if (contains is not null) return contains;
+        }
+
+        return layouts.FirstOrDefault(l =>
+                (l.SlideLayout?.CommonSlideData?.Name?.Value ?? string.Empty).Contains("Title and Content", StringComparison.OrdinalIgnoreCase) ||
+                (l.SlideLayout?.CommonSlideData?.Name?.Value ?? string.Empty).Contains("Title & Content", StringComparison.OrdinalIgnoreCase))
+            ?? layouts[0];
+    }
+
+    private static (long X, long Y, long W, long H) ToEmuBox(
+        NormalizedBBox? bbox,
+        long slideCx,
+        long slideCy,
+        double defX0,
+        double defY0,
+        double defX1,
+        double defY1)
+    {
+        var x0 = Math.Clamp(bbox?.X0 ?? defX0, 0, 1);
+        var y0 = Math.Clamp(bbox?.Y0 ?? defY0, 0, 1);
+        var x1 = Math.Clamp(bbox?.X1 ?? defX1, 0, 1);
+        var y1 = Math.Clamp(bbox?.Y1 ?? defY1, 0, 1);
+        var minX = Math.Min(x0, x1);
+        var maxX = Math.Max(x0, x1);
+        var minY = Math.Min(y0, y1);
+        var maxY = Math.Max(y0, y1);
+        return (
+            (long)Math.Round(minX * slideCx),
+            (long)Math.Round(minY * slideCy),
+            Math.Max(127_000L, (long)Math.Round(Math.Max(0.02, maxX - minX) * slideCx)),
+            Math.Max(127_000L, (long)Math.Round(Math.Max(0.02, maxY - minY) * slideCy)));
+    }
+
+    private static A.TextAlignmentTypeValues? ParseTextAlignment(string? align) =>
+        (align ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "center" => A.TextAlignmentTypeValues.Center,
+            "right" => A.TextAlignmentTypeValues.Right,
+            "justify" or "justified" => A.TextAlignmentTypeValues.Justified,
+            "left" => A.TextAlignmentTypeValues.Left,
+            _ => null
+        };
+
+    private static void RemoveFillChildren(OpenXmlElement container)
+    {
+        var fills = container.ChildElements
+            .Where(c => c is A.NoFill or A.SolidFill or A.GradientFill or A.BlipFill or A.PatternFill or A.GroupFill)
+            .ToList();
+        foreach (var f in fills) f.Remove();
+    }
+
+    private static void InsertFillInOrder(P.ShapeProperties spPr, OpenXmlElement fillElement)
+    {
+        var anchor = spPr.ChildElements
+            .LastOrDefault(c => c is A.Transform2D or A.CustomGeometry or A.PresetGeometry);
+        if (anchor is not null)
+        {
+            spPr.InsertAfter(fillElement, anchor);
+            return;
+        }
+        var outline = spPr.GetFirstChild<A.Outline>();
+        if (outline is not null)
+        {
+            spPr.InsertBefore(fillElement, outline);
+            return;
+        }
+        spPr.InsertAt(fillElement, 0);
+    }
+
+    private static void SetShapeFill(P.ShapeProperties spPr, string? fillHex)
+    {
+        RemoveFillChildren(spPr);
+        var trimmed = (fillHex ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed) ||
+            trimmed.Equals("none", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("transparent", StringComparison.OrdinalIgnoreCase))
+        {
+            InsertFillInOrder(spPr, new A.NoFill());
+            return;
+        }
+
+        var hex6 = PptStyleResolver.StripHash(trimmed);
+        if (hex6.Length == 6)
+        {
+            InsertFillInOrder(spPr, new A.SolidFill(new A.RgbColorModelHex { Val = hex6 }));
+        }
+    }
+
+    private static void SetShapeBorder(P.ShapeProperties spPr, string? borderHex, double? widthPt)
+    {
+        var existing = spPr.GetFirstChild<A.Outline>();
+        var currentHex = existing?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+        var currentWidth = existing?.Width?.Value;
+        existing?.Remove();
+
+        if (borderHex is not null &&
+            (borderHex.Equals("none", StringComparison.OrdinalIgnoreCase) ||
+             borderHex.Equals("transparent", StringComparison.OrdinalIgnoreCase)))
+        {
+            var noOutline = new A.Outline(new A.NoFill());
+            InsertOutlineInOrder(spPr, noOutline);
+            return;
+        }
+
+        var hex6 = PptStyleResolver.StripHash(borderHex);
+        if (hex6.Length != 6) hex6 = currentHex ?? "1E293B";
+        var widthEmu = widthPt.HasValue
+            ? (int)Math.Round(Math.Clamp(widthPt.Value, 0.25, 20.0) * EmuPerPoint)
+            : (currentWidth ?? 12_700);
+
+        var outline = new A.Outline(new A.SolidFill(new A.RgbColorModelHex { Val = hex6 }))
+        {
+            Width = widthEmu
+        };
+        InsertOutlineInOrder(spPr, outline);
+    }
+
+    private static void InsertOutlineInOrder(P.ShapeProperties spPr, A.Outline outline)
+    {
+        var anchor = spPr.ChildElements.LastOrDefault(c =>
+            c is A.Transform2D or A.CustomGeometry or A.PresetGeometry or
+                A.NoFill or A.SolidFill or A.GradientFill or A.BlipFill or A.PatternFill or A.GroupFill);
+        if (anchor is not null)
+        {
+            spPr.InsertAfter(outline, anchor);
+            return;
+        }
+        spPr.AppendChild(outline);
+    }
+
+    private static (string ContentType, int? WidthPx, int? HeightPx)? DetectImageFormatAndSize(byte[] data)
+    {
+        if (data.Length >= 24 &&
+            data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47 &&
+            data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A)
+        {
+            var w = (data[16] << 24) | (data[17] << 16) | (data[18] << 8) | data[19];
+            var h = (data[20] << 24) | (data[21] << 16) | (data[22] << 8) | data[23];
+            return ("image/png", w > 0 ? w : null, h > 0 ? h : null);
+        }
+
+        if (data.Length >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF)
+        {
+            int? w = null;
+            int? h = null;
+            var pos = 2;
+            while (pos + 9 < data.Length)
+            {
+                if (data[pos] != 0xFF) break;
+                var marker = data[pos + 1];
+                if (marker == 0xD9 || marker == 0xDA) break;
+                var len = (data[pos + 2] << 8) | data[pos + 3];
+                if (len < 2 || pos + 2 + len > data.Length) break;
+                if (marker is >= 0xC0 and <= 0xC3 or >= 0xC5 and <= 0xC7 or >= 0xC9 and <= 0xCB or >= 0xCD and <= 0xCF)
+                {
+                    h = (data[pos + 5] << 8) | data[pos + 6];
+                    w = (data[pos + 7] << 8) | data[pos + 8];
+                    break;
+                }
+                pos += 2 + len;
+            }
+            return ("image/jpeg", w, h);
+        }
+
+        if (data.Length >= 10 &&
+            data[0] == 0x47 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x38)
+        {
+            var w = data[6] | (data[7] << 8);
+            var h = data[8] | (data[9] << 8);
+            return ("image/gif", w > 0 ? w : null, h > 0 ? h : null);
+        }
+
+        if (data.Length >= 12 &&
+            data[0] == (byte)'R' && data[1] == (byte)'I' && data[2] == (byte)'F' && data[3] == (byte)'F' &&
+            data[8] == (byte)'W' && data[9] == (byte)'E' && data[10] == (byte)'B' && data[11] == (byte)'P')
+        {
+            int? w = null;
+            int? h = null;
+            if (data.Length >= 30 && data[12] == 'V' && data[13] == 'P' && data[14] == '8' && data[15] == 'X')
+            {
+                w = 1 + (data[24] | (data[25] << 8) | (data[26] << 16));
+                h = 1 + (data[27] | (data[28] << 8) | (data[29] << 16));
+            }
+            else if (data.Length >= 25 && data[12] == 'V' && data[13] == 'P' && data[14] == '8' && data[15] == 'L')
+            {
+                var bits = (uint)(data[21] | (data[22] << 8) | (data[23] << 16) | (data[24] << 24));
+                w = (int)(bits & 0x3FFF) + 1;
+                h = (int)((bits >> 14) & 0x3FFF) + 1;
+            }
+            return ("image/webp", w, h);
+        }
+
+        return null;
+    }
+
     private static (double FontSizePt, bool Bold) ExtractFontInfo(P.TextBody? textBody)
     {
-        if (textBody is null) return (18.0, false);
-        var firstRPr = textBody.Descendants<A.RunProperties>().FirstOrDefault();
-        var fontPt = firstRPr?.FontSize?.Value is int fs && fs > 0 ? Math.Round(fs / 100.0, 1) : 18.0;
-        var bold = firstRPr?.Bold?.Value == true;
-        return (fontPt, bold);
+        var (fs, bold, _, _) = ExtractFontInfoDetailed(textBody);
+        return (fs, bold);
     }
 
     private static string FormatAspectRatio(long cx, long cy)

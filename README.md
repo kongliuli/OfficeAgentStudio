@@ -16,15 +16,16 @@
 ## 核心特性 / Highlights
 
 - **四款独立轻量应用（默认零关联）**：独立启动台 `/` 分别进入 **智办表格**（`?app=excel`）、**智办文档**（`?app=word`）、**智办 PDF**（`?app=pdf`）、**智办演示**（`?app=ppt`），各自拥有独立文档列表、独立 AI 上下文与独立版本线，面向非专业用户，桌面零代码/零哈希干扰。
-- **AI Ghost Pointer 动画 & 真实逐帧重播**：AI 操作文档时伴随可视化光标漫游与涟漪脉冲，保持原画面与原大小不晃动；每次完整对话任务合并为 **1 个完整版本层** 并附带中文/英文小总结，随时支持 0.5x / 1x / 2x 逐帧重播。
+- **多 Agent 并发光标 HUD & 真实逐帧重播**：AI 操作文档时伴随可视化光标漫游、选区高亮框与涟漪脉冲，支持多 Agent 并发光标注册表（`/api/canvas/cursors`）、跳转/跟随与 TTL 自动淡出；每次完整对话任务合并为 **1 个完整版本层** 并附带中文/英文小总结，随时支持 0.5x / 1x / 2x 逐帧重播。
+- **Agent Skills 渐进式披露引擎**：兼容 `SKILL.md` 标准，内置 4 套领域 Skill（`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`），支持前端 Skills 面板浏览、L1 目录注入与 `/skill-name` 显式激活，并通过 `skill_list` / `skill_load` 暴露给全部 MCP 端点。
 - **类 LayerFS 分层 Git 拓扑线**：热轨 SQLite（增量补丁 + Base/Delta 分层）+ 冷轨原生 Git（OOXML 规范化归档），SVG 彩色泳道与贝塞尔分叉线可视化展示，支持悬停高亮依赖链、任意节点分叉、对比与四格式统一回滚。
-- **按四套件独立开放的 MCP 宿主（32 个工具）**：支持 Streamable HTTP 与 `--stdio` 双传输模式，对外提供 4 个严格隔离的独立套件端点：
-  - `/mcp/excel`（12 工具：4 共享 + 8 表格，含条件筛选聚合 `excel_query_and_aggregate`、批量查找替换 `excel_search_and_replace`）
-  - `/mcp/word`（11 工具：4 共享 + 7 文档，含修订态批量替换 `word_search_and_replace`、章节/表格插入 `word_insert_structure`）
-  - `/mcp/pdf`（10 工具：4 共享 + 6 PDF，含防注入全文检索 `pdf_search_text`、坐标聚类表格提取 `pdf_extract_tables`）
-  - `/mcp/ppt`（11 工具：4 共享 + 7 演示，含多页批量摘要 `ppt_read_slides_batch`、全稿查找替换 `ppt_search_and_replace`）
-  - `/mcp`（保留全量 32 工具动态兼容入口）
-- **极速大文件导入 & 高保真渲染**：零拷贝流式落盘 + 后台异步冷轨归档 + PPT 媒体一次性解包无锁缓存（22 MB / 90 图商业 PPTX 实测 0.4s 导入）；PPT 画布采用 CSS `cqw` 矢量等比字号缩放与无裁切文本框还原。
+- **按四套件独立开放的 MCP 宿主（44 个工具）**：支持 Streamable HTTP 与 `--stdio` 双传输模式，对外提供 4 个严格隔离的独立套件端点：
+  - `/mcp/excel`（16 工具：4 共享 + 2 Skills + 10 表格，含批量建表 `excel_write_table`、区域变换 `excel_transform_range`、公式环检测与多光标聚焦）
+  - `/mcp/word`（13 工具：4 共享 + 2 Skills + 7 文档，含修订态批量替换 `word_search_and_replace`、章节/表格插入 `word_insert_structure`）
+  - `/mcp/pdf`（16 工具：4 共享 + 2 Skills + 10 PDF，含 PDFsharp 物理烘焙导出、页面合并/拆分/旋转/水印/脱敏、AcroForm 读写、XY-Cut 双栏与表格 Markdown 提取及视觉读页）
+  - `/mcp/ppt`（17 工具：4 共享 + 2 Skills + 11 演示，含 Theme/Master 样式继承、递归 `GroupShape` 编辑、母版建页、形状/媒体管理与原生 OOXML 图表表格）
+  - `/mcp`（保留全量 44 工具动态兼容入口）
+- **极速大文件导入 & 高保真渲染**：零拷贝流式落盘 + 后台异步冷轨归档 + PPT 媒体一次性解包无锁缓存（22 MB / 90 图商业 PPTX 实测 0.4s 导入）；PPT 画布采用 CSS `cqw` 矢量等比字号缩放与无裁切文本框还原；PDF 阅读器支持 `IntersectionObserver` 懒渲染、可选中文本层与书签大纲导航。
 - **Google Material 3 极简浅色 UI & 中英双语 i18n**：零构建原生 HTML/CSS/JS，一键无刷新切换 **简体中文 / English**，内置 Markdown 表格渲染与安全审批闸门（SEP-2322）。
 
 ---
@@ -79,8 +80,12 @@ dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://127.0.0.1:
 ## 自动化测试 / Verification
 
 ```powershell
-# 运行全部 33 项 xUnit 单元测试（Core / Word / PDF / PPT / 安全加固 / 增量 MCP Phase 1）
+# 运行全部 59 项 xUnit 单元测试（Core / Word / PDF / PPT / Skills / Excel 多光标 / 安全加固）
 dotnet test OfficeAgentStudio.sln --nologo
+node scripts/test-excel-bridge-unit.mjs
+node scripts/test-stdio.mjs
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-local.ps1
+node scripts/smoke-published.mjs
 ```
 
 ## License

@@ -348,6 +348,7 @@ public sealed class PptDocumentStore
                 ct);
 
             File.Move(staging, path, overwrite: true);
+            InvalidateCachesForDocument(documentId);
             return (edit, track);
         }
         catch
@@ -395,12 +396,204 @@ public sealed class PptDocumentStore
                 ct);
 
             File.Move(staging, path, overwrite: true);
+            InvalidateCachesForDocument(documentId);
             return (result, track);
         }
         catch
         {
             DocumentIdGuard.TryDeleteFile(staging);
             throw;
+        }
+    }
+
+    public async Task<(PptCreateSlideResult Result, PptMutationTrackReceipt Track)> CreateSlideFromLayoutAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        PptCreateSlideRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePptxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _engine.CreateSlideFromLayout(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"新建第 {result.SlideNumber} 页幻灯片（版式：{result.LayoutName}）"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                request.Author,
+                message,
+                new { tool = "ppt_create_slide", result.SlideNumber, result.LayoutName, result.SlideCount },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            InvalidateCachesForDocument(documentId);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(PptManageShapesResult Result, PptMutationTrackReceipt Track)> ManageShapesAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        PptManageShapesRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePptxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _engine.ManageShapes(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"第 {result.SlideNumber} 页元素操作：{result.Action}"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                request.Author,
+                message,
+                new { tool = "ppt_manage_shapes", result.SlideNumber, result.Action, result.TargetShapeId },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            InvalidateCachesForDocument(documentId);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(PptManageMediaResult Result, PptMutationTrackReceipt Track)> ManageMediaAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        PptManageMediaRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePptxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _engine.ManageMedia(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"第 {result.SlideNumber} 页媒体操作：{result.Action}（{result.ContentType}）"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                request.Author,
+                message,
+                new { tool = "ppt_manage_media", result.SlideNumber, result.Action, result.ShapeId, result.MediaPartPath },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            InvalidateCachesForDocument(documentId);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(PptManageTableOrChartResult Result, PptMutationTrackReceipt? Track)> ManageTableOrChartAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        PptManageTableOrChartRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePptxPath(documentId);
+
+        if (string.Equals(request.Action, "read_chart", StringComparison.OrdinalIgnoreCase))
+        {
+            var readOnly = _engine.ManageTableOrChart(path, request);
+            return (readOnly, null);
+        }
+
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _engine.ManageTableOrChart(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"第 {result.SlideNumber} 页表格/图表操作：{result.Action}"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                request.Author,
+                message,
+                new { tool = "ppt_manage_tables_and_charts", result.SlideNumber, result.Action, result.TargetId },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            InvalidateCachesForDocument(documentId);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    private void InvalidateCachesForDocument(string documentId)
+    {
+        _projectionCache.TryRemove(documentId, out _);
+        try
+        {
+            foreach (var dir in Directory.GetDirectories(_mediaCacheRoot, $"{documentId}_*"))
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { /* ignore cleanup race */ }
+            }
+        }
+        catch
+        {
+            // Ignore cache cleanup errors
         }
     }
 

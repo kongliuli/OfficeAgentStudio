@@ -5,9 +5,12 @@ Office Agent Studio is a local-first Office workbench for Excel, Word, PDF, and 
 ## Highlights
 
 - Four isolated viewers with bilingual Chinese and English navigation.
-- 32 MCP tools with format-specific endpoints under `/mcp/excel`, `/mcp/word`, `/mcp/pdf`, and `/mcp/ppt`.
+- 44 MCP tools with format-specific endpoints under `/mcp/excel` (16), `/mcp/word` (13), `/mcp/pdf` (16), and `/mcp/ppt` (17), plus `/mcp` exposing the full set.
+- Multi-agent concurrent cursors HUD (`/api/canvas/cursors`) with range selection boxes, follow/jump controls, and TTL fade-out.
+- Progressive-disclosure Agent Skills engine (`skill_list` / `skill_load`, `/skill-name` trigger, Skills panel) with 4 built-in skills.
+- Deep PPT editing (Theme/Master/Layout style resolution, recursive `GroupShape` traversal, tables, native OOXML charts) and deep PDF workflows (PDFsharp physical baked export, page merge/split/rotate/watermark/redaction, AcroForm read/write, XY-Cut layout & Markdown extraction, lazy-rendered reader with text layer and bookmarks).
 - Tracked Word revisions, PDF hidden-text alerts, OOXML archive limits, and SEP-2322 approval tickets for destructive actions.
-- Portable publish output and a repeatable smoke check for the launcher, five view routes, and MCP tools.
+- Portable publish output and a repeatable smoke check for the launcher, five view routes, and 44 MCP tools.
 
 ## Start locally
 
@@ -37,7 +40,8 @@ The stdio bridge can be started with `Studio.Host.exe --stdio --endpoint http://
 ## Verification
 
 ```powershell
-dotnet test OfficeAgentStudio.sln --nologo
+dotnet test OfficeAgentStudio.sln --nologo   # 59 xUnit tests
+node scripts/test-excel-bridge-unit.mjs
 node scripts/test-stdio.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-local.ps1
 node scripts/smoke-published.mjs

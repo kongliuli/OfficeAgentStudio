@@ -17,18 +17,24 @@ public sealed class PdfDocumentStore
     private readonly PdfPigInspector _inspector;
     private readonly SqliteHotSnapshotEngine _hotEngine;
     private readonly DocumentLockRegistry _locks;
+    private readonly NativeGitColdRepository? _coldRepo;
+    private readonly PdfPhysicalWriter _physicalWriter;
 
     public PdfDocumentStore(
         string docsRoot,
         PdfPigInspector inspector,
         SqliteHotSnapshotEngine hotEngine,
-        DocumentLockRegistry? locks = null)
+        DocumentLockRegistry? locks = null,
+        NativeGitColdRepository? coldRepo = null,
+        PdfPhysicalWriter? physicalWriter = null)
     {
         _docsRoot = Path.GetFullPath(docsRoot);
         Directory.CreateDirectory(_docsRoot);
         _inspector = inspector;
         _hotEngine = hotEngine;
         _locks = locks ?? DocumentLockRegistry.Shared;
+        _coldRepo = coldRepo;
+        _physicalWriter = physicalWriter ?? new PdfPhysicalWriter();
     }
 
     private Task<IDisposable> AcquireDocLockAsync(string documentId, CancellationToken ct) =>
@@ -98,6 +104,258 @@ public sealed class PdfDocumentStore
         using var _ = await AcquireDocLockAsync(documentId, ct);
         var path = ResolvePdfPath(documentId);
         return _inspector.ExtractTables(path, startPage, endPage);
+    }
+
+    public async Task<PdfMarkdownResult> ExtractMarkdownAsync(
+        string documentId,
+        int startPage = 1,
+        int? endPage = null,
+        bool stripHiddenText = true,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePdfPath(documentId);
+        return _inspector.ExtractPagesMarkdown(path, startPage, endPage, stripHiddenText);
+    }
+
+    public async Task<PdfInspectFormsResult> InspectFormsAsync(string documentId, CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePdfPath(documentId);
+        var fields = _physicalWriter.InspectAcroForms(path);
+        return new PdfInspectFormsResult(documentId, fields.Count, fields, PdfPigInspector.DefaultUntrustedNotice);
+    }
+
+    public string ResolveBakedPdfPath(string documentId)
+    {
+        ValidateDocumentId(documentId);
+        return DocumentIdGuard.ResolveSafePath(_docsRoot, $"{documentId}.baked.pdf");
+    }
+
+    public async Task<PdfBakedExportResult> ExportBakedAsync(string documentId, CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var sourcePath = ResolvePdfPath(documentId);
+        var pageCount = GetPageCountFast(sourcePath);
+        var overlay = await LoadOverlayLockedAsync(documentId, pageCount, ct);
+        var bakedPath = ResolveBakedPdfPath(documentId);
+
+        var summary = _physicalWriter.ExportBakedPdf(sourcePath, bakedPath, overlay);
+        var (coldHash, coldCommitted) = TrySkipColdCommitForBinaryPdf();
+
+        return new PdfBakedExportResult(
+            DocumentId: documentId,
+            OutputPath: bakedPath,
+            PageCount: summary.PageCount,
+            AppliedHighlights: summary.AppliedHighlights,
+            AppliedFormFields: summary.AppliedFormFields,
+            ColdCommitHash: coldHash,
+            ColdCommitted: coldCommitted,
+            DownloadUrl: $"/api/pdf/download-baked?documentId={Uri.EscapeDataString(documentId)}");
+    }
+
+    public async Task<byte[]?> ReadBakedBytesAsync(string documentId, CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var bakedPath = ResolveBakedPdfPath(documentId);
+        if (!File.Exists(bakedPath)) return null;
+        return await File.ReadAllBytesAsync(bakedPath, ct);
+    }
+
+    public async Task<PdfManagePagesResult> ManagePagesAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        PdfManagePagesRequest req,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        var action = req.Action?.Trim().ToLowerInvariant()
+            ?? throw new ArgumentException("Action is required.", nameof(req));
+
+        if (!string.IsNullOrWhiteSpace(req.OutputDocumentId))
+        {
+            ValidateDocumentId(req.OutputDocumentId);
+        }
+
+        var sourceDocIds = req.SourceDocumentIds?.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToList() ?? [];
+        foreach (var srcId in sourceDocIds)
+        {
+            ValidateDocumentId(srcId);
+        }
+
+        var targetDocId = req.Overwrite
+            ? documentId
+            : (!string.IsNullOrWhiteSpace(req.OutputDocumentId)
+                ? req.OutputDocumentId.Trim()
+                : DocumentIdGuard.Sanitize($"{documentId}-{action}"));
+        ValidateDocumentId(targetDocId);
+
+        // 按字典序获取去重文档锁，避免多文档 merge 死锁
+        var lockIds = new SortedSet<string>(StringComparer.OrdinalIgnoreCase) { documentId, targetDocId };
+        if (action == "merge")
+        {
+            foreach (var srcId in sourceDocIds) lockIds.Add(srcId);
+        }
+
+        var heldLocks = new List<IDisposable>(lockIds.Count);
+        try
+        {
+            foreach (var id in lockIds)
+            {
+                heldLocks.Add(await AcquireDocLockAsync(id, ct));
+            }
+
+            var sourcePath = ResolvePdfPath(documentId);
+            var targetPath = DocumentIdGuard.ResolveSafePath(_docsRoot, $"{targetDocId}.pdf");
+            var outputFiles = new List<string>();
+            int resultingPages;
+            var snapshotDocId = targetDocId;
+
+            switch (action)
+            {
+                case "merge":
+                {
+                    var mergeIds = sourceDocIds.Count > 0 ? sourceDocIds : [documentId];
+                    var mergePaths = mergeIds.Select(id => ResolvePdfPath(id, createSampleIfMissing: false)).ToList();
+                    resultingPages = _physicalWriter.MergePdfs(mergePaths, targetPath);
+                    outputFiles.Add(targetPath);
+                    break;
+                }
+                case "split":
+                {
+                    var splitOutDir = Path.Combine(_docsRoot, "splits");
+                    var splitBase = DocumentIdGuard.Sanitize($"{targetDocId}");
+                    var parts = _physicalWriter.SplitPdf(sourcePath, splitOutDir, splitBase, req.SplitRanges);
+                    outputFiles.AddRange(parts);
+                    resultingPages = parts.Sum(GetPageCountFast);
+                    snapshotDocId = documentId;
+                    break;
+                }
+                case "rotate":
+                {
+                    resultingPages = _physicalWriter.RotatePages(sourcePath, targetPath, req.Pages, req.RotateDegrees);
+                    outputFiles.Add(targetPath);
+                    break;
+                }
+                case "watermark":
+                {
+                    var watermarkText = req.WatermarkText?.Trim();
+                    if (string.IsNullOrWhiteSpace(watermarkText))
+                    {
+                        throw new ArgumentException("WatermarkText is required when action is 'watermark'.");
+                    }
+                    resultingPages = _physicalWriter.AddWatermark(sourcePath, targetPath, watermarkText, req.WatermarkOpacity);
+                    outputFiles.Add(targetPath);
+                    break;
+                }
+                case "redact":
+                {
+                    if (req.RedactRegions is null || req.RedactRegions.Count == 0)
+                    {
+                        throw new ArgumentException("RedactRegions must be non-empty when action is 'redact'.");
+                    }
+                    resultingPages = _physicalWriter.RedactRegions(sourcePath, targetPath, req.RedactRegions);
+                    outputFiles.Add(targetPath);
+                    break;
+                }
+                default:
+                    throw new ArgumentException($"Unsupported PDF manage action '{req.Action}'.");
+            }
+
+            var author = string.IsNullOrWhiteSpace(req.Author) ? "agent:mcp" : req.Author.Trim();
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? action switch
+                {
+                    "merge" => $"合并 PDF 生成 {targetDocId}.pdf（{resultingPages} 页）",
+                    "split" => $"拆分 PDF 为 {outputFiles.Count} 个文件",
+                    "rotate" => $"旋转 PDF 页面 {req.RotateDegrees}°",
+                    "watermark" => $"添加水印「{req.WatermarkText}」",
+                    "redact" => $"对 {req.RedactRegions?.Count ?? 0} 处区域执行物理遮盖脱敏",
+                    _ => $"执行 PDF 页面操作 {action}"
+                }
+                : commitMessage;
+
+            var overlayState = await LoadOverlayLockedAsync(snapshotDocId, GetPageCountFast(action == "split" ? sourcePath : targetPath), ct);
+            var track = await CommitHotSnapshotLockedAsync(
+                workspaceId,
+                branchId,
+                snapshotDocId,
+                overlayState,
+                author,
+                message,
+                new { tool = "pdf_manage_pages", action, targetDocId, resultingPages, outputCount = outputFiles.Count },
+                ct);
+
+            if (action != "split")
+            {
+                await SaveOverlayLockedAsync(snapshotDocId, overlayState, ct);
+            }
+
+            var (coldHash, coldCommitted) = TrySkipColdCommitForBinaryPdf();
+
+            return new PdfManagePagesResult(
+                Action: action,
+                DocumentId: snapshotDocId,
+                ResultingPageCount: resultingPages,
+                OutputFiles: outputFiles,
+                ColdCommitHash: coldHash,
+                ColdCommitted: coldCommitted,
+                HotCommitId: track.HotCommitId);
+        }
+        finally
+        {
+            for (var i = heldLocks.Count - 1; i >= 0; i--)
+            {
+                heldLocks[i].Dispose();
+            }
+        }
+    }
+
+    public async Task<PdfMutationTrackReceipt> DeleteHighlightAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        string highlightId,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        if (string.IsNullOrWhiteSpace(highlightId))
+        {
+            throw new ArgumentException("highlightId cannot be empty.", nameof(highlightId));
+        }
+
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePdfPath(documentId);
+        var pageCount = GetPageCountFast(path);
+        var current = await LoadOverlayLockedAsync(documentId, pageCount, ct);
+
+        var remaining = current.Highlights
+            .Where(h => !string.Equals(h.Id, highlightId, StringComparison.Ordinal))
+            .ToList();
+        if (remaining.Count == current.Highlights.Count)
+        {
+            throw new KeyNotFoundException($"Highlight '{highlightId}' not found in document '{documentId}'.");
+        }
+
+        var nextState = current with { Highlights = remaining };
+        var track = await CommitHotSnapshotLockedAsync(
+            workspaceId,
+            branchId,
+            documentId,
+            nextState,
+            author: "human:studio",
+            message: $"移除 PDF 高亮/批注 {highlightId}",
+            toolTrace: new { tool = "pdf_delete_highlight", highlightId },
+            ct: ct);
+
+        await SaveOverlayLockedAsync(documentId, nextState, ct);
+        return track;
     }
 
     public async Task<PdfOverlayState> GetOverlayStateAsync(string documentId, CancellationToken ct = default)
@@ -212,6 +470,15 @@ public sealed class PdfDocumentStore
                 {
                     merged[kv.Key] = kv.Value;
                 }
+
+                // 若源 PDF 包含匹配的真实 AcroForm 字段，同步执行物理写回（保留 overlay 同步以兼容既有逻辑与无表单 PDF）
+                var existingForms = _physicalWriter.InspectAcroForms(path);
+                if (existingForms.Count > 0 &&
+                    existingForms.Any(f => !f.ReadOnly && request.FormFields.ContainsKey(f.Name)))
+                {
+                    _physicalWriter.FillAcroForms(path, path, request.FormFields);
+                }
+
                 nextState = current with { FormFields = merged };
                 break;
             }
@@ -356,6 +623,14 @@ public sealed class PdfDocumentStore
         p2.AddText("2. FX exposure remains hedged across USD and EUR receivables.", 11, new PdfPoint(56, 708), fontRegular);
 
         DocumentIdGuard.WriteBytesAtomically(path, builder.Build());
+    }
+
+    private (string? CommitHash, bool Committed) TrySkipColdCommitForBinaryPdf()
+    {
+        // NativeGitColdRepository.CommitDocumentAsync 仅接受 OOXML zip 归档（经 OoxmlCanonicalizer 解包）。
+        // 在 Wave 2 为 NativeGitColdRepository 增加 CommitBinaryAsync 前，此处安全跳过冷仓提交以免误抛 Zip 异常。
+        _ = _coldRepo;
+        return (null, false);
     }
 
     private static void ValidateDocumentId(string documentId) =>

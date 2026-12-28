@@ -2,6 +2,36 @@ using Studio.Host.Adapters.Pdf;
 
 namespace Studio.Host.Adapters.Ppt;
 
+public sealed record PptTextRun(
+    string Text,
+    bool Bold = false,
+    bool Italic = false,
+    double? FontSizePt = null,
+    string? ColorHex = null);
+
+public sealed record PptRichParagraph(
+    IReadOnlyList<PptTextRun> Runs,
+    int Level = 0,
+    bool IsBullet = false,
+    string? BulletChar = null,
+    string Align = "left");
+
+public sealed record PptThemeInfo(
+    IReadOnlyDictionary<string, string> ColorScheme,
+    string? MajorFont,
+    string? MinorFont);
+
+public sealed record PptChartSeriesData(
+    string Name,
+    IReadOnlyList<double> Values,
+    string? ColorHex = null);
+
+public sealed record PptChartData(
+    string ChartType,
+    string? Title,
+    IReadOnlyList<string> Categories,
+    IReadOnlyList<PptChartSeriesData> Series);
+
 public sealed record PptShapeRecord(
     string ShapeId,
     string Name,
@@ -15,7 +45,13 @@ public sealed record PptShapeRecord(
     IReadOnlyList<IReadOnlyList<string>>? TableRows = null,
     string? ImagePath = null,
     string? TextColorHex = null,
-    string? TextAlign = null);
+    string? TextAlign = null,
+    IReadOnlyList<PptRichParagraph>? Paragraphs = null,
+    string? FillColorHex = null,
+    string? BorderColorHex = null,
+    double? BorderWidthPt = null,
+    bool IsRoundedRect = false,
+    PptChartData? Chart = null);
 
 public sealed record PptLayoutWarning(
     string SlideId,
@@ -53,7 +89,8 @@ public sealed record PptSlideDetail(
     IReadOnlyList<PptShapeRecord> Shapes,
     IReadOnlyList<PptLayoutWarning> LayoutWarnings,
     string? BackgroundColorHex = null,
-    string? BackgroundImagePath = null);
+    string? BackgroundImagePath = null,
+    string? LayoutName = null);
 
 public sealed record PptDeckProjection(
     string DocumentId,
@@ -62,7 +99,8 @@ public sealed record PptDeckProjection(
     double SlideHeightPt,
     string AspectRatio,
     IReadOnlyList<PptSlideDetail> Slides,
-    IReadOnlyList<PptLayoutWarning> LayoutWarnings);
+    IReadOnlyList<PptLayoutWarning> LayoutWarnings,
+    PptThemeInfo? Theme = null);
 
 public sealed record PptEditSlideRequest(
     int SlideNumber,
@@ -138,3 +176,95 @@ public sealed record PptSearchReplaceResult(
     int TotalMatches,
     int SlidesAffected,
     IReadOnlyList<PptSearchMatch> Matches);
+
+public sealed record PptCreateSlideRequest(
+    string? LayoutName = null,
+    int? InsertAtSlideNumber = null,
+    string? Title = null,
+    string? Body = null,
+    string? Subtitle = null,
+    string? NotesText = null,
+    string Author = "agent:mcp");
+
+public sealed record PptCreateSlideResult(
+    string SlideId,
+    int SlideNumber,
+    string LayoutName,
+    int SlideCount,
+    PptSlideDetail Slide);
+
+public sealed record PptManageShapesRequest(
+    int SlideNumber,
+    string Action,
+    string? ShapeId = null,
+    string? ShapeKind = null,
+    string? Name = null,
+    NormalizedBBox? BBox = null,
+    string? Text = null,
+    string? FillColorHex = null,
+    string? BorderColorHex = null,
+    double? BorderWidthPt = null,
+    string? TextColorHex = null,
+    double? FontSizePt = null,
+    bool? Bold = null,
+    string? Align = null,
+    string Author = "agent:mcp");
+
+public sealed record PptManageShapesResult(
+    string Action,
+    string SlideId,
+    int SlideNumber,
+    string? TargetShapeId,
+    PptSlideDetail UpdatedSlide);
+
+public sealed record PptManageMediaRequest(
+    int SlideNumber,
+    string Action,
+    string Base64Data,
+    string? ContentType = null,
+    string? TargetShapeId = null,
+    NormalizedBBox? BBox = null,
+    string? Name = null,
+    bool PreserveAspectRatio = true,
+    string Author = "agent:mcp");
+
+public sealed record PptManageMediaResult(
+    string Action,
+    string SlideId,
+    int SlideNumber,
+    string ShapeId,
+    string MediaPartPath,
+    string ContentType,
+    int ByteLength,
+    int? WidthPx,
+    int? HeightPx,
+    PptSlideDetail UpdatedSlide);
+
+public sealed record PptManageTableOrChartRequest(
+    int SlideNumber,
+    string Action,
+    string? TargetId = null,
+    string? Name = null,
+    NormalizedBBox? BBox = null,
+    IReadOnlyList<string>? Headers = null,
+    IReadOnlyList<IReadOnlyList<string>>? Rows = null,
+    string? HeaderFillHex = null,
+    int? RowIndex = null,
+    int? ColumnIndex = null,
+    string? CellText = null,
+    IReadOnlyList<string>? RowValues = null,
+    IReadOnlyList<string>? ColumnValues = null,
+    string? ChartType = null,
+    string? ChartTitle = null,
+    IReadOnlyList<string>? Categories = null,
+    IReadOnlyList<PptChartSeriesData>? Series = null,
+    string Author = "agent:mcp");
+
+public sealed record PptManageTableOrChartResult(
+    string Action,
+    string SlideId,
+    int SlideNumber,
+    string TargetId,
+    IReadOnlyList<IReadOnlyList<string>>? TableRows = null,
+    PptChartData? Chart = null,
+    PptSlideDetail? UpdatedSlide = null);

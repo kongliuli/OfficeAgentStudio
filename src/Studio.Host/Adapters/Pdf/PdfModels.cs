@@ -126,3 +126,77 @@ public sealed record PdfExtractTablesResult(
     int TableCount,
     IReadOnlyList<PdfExtractedTable> Tables,
     string UntrustedContentNotice);
+
+public sealed record PdfBakedExportResult(
+    string DocumentId,
+    string OutputPath,
+    int PageCount,
+    int AppliedHighlights,
+    int AppliedFormFields,
+    string? ColdCommitHash,
+    bool ColdCommitted,
+    string DownloadUrl);
+
+public sealed record PdfRedactRegion(
+    int PageNumber,
+    NormalizedBBox BBox,
+    string? Label = null);
+
+public sealed record PdfManagePagesRequest(
+    string Action,
+    IReadOnlyList<string>? SourceDocumentIds = null,
+    IReadOnlyList<int>? Pages = null,
+    string? SplitRanges = null,
+    int RotateDegrees = 90,
+    string? WatermarkText = null,
+    double WatermarkOpacity = 0.2,
+    IReadOnlyList<PdfRedactRegion>? RedactRegions = null,
+    string? OutputDocumentId = null,
+    bool Overwrite = false,
+    string Author = "agent:mcp");
+
+public sealed record PdfManagePagesResult(
+    string Action,
+    string DocumentId,
+    int ResultingPageCount,
+    IReadOnlyList<string> OutputFiles,
+    string? ColdCommitHash,
+    bool ColdCommitted,
+    string? HotCommitId);
+
+public sealed record PdfFormFieldInfo(
+    string Name,
+    string FieldType,
+    string? Value,
+    IReadOnlyList<string> Options,
+    int PageNumber,
+    NormalizedBBox? BBox,
+    bool ReadOnly);
+
+public sealed record PdfInspectFormsResult(
+    string DocumentId,
+    int TotalFields,
+    IReadOnlyList<PdfFormFieldInfo> Fields,
+    string UntrustedContentNotice);
+
+public sealed record PdfPageMarkdown(
+    int PageNumber,
+    string Markdown,
+    bool HasSecurityAlerts);
+
+public sealed record PdfMarkdownResult(
+    int TotalPages,
+    int StartPage,
+    int EndPage,
+    IReadOnlyList<PdfPageMarkdown> Pages,
+    string UntrustedContentNotice,
+    bool Truncated);
+
+public sealed record PdfRenderPageImageResult(
+    string Status,
+    int PageNumber,
+    string? ImageBase64,
+    string? MimeType,
+    int? WidthPx,
+    int? HeightPx,
+    string? FallbackHint);

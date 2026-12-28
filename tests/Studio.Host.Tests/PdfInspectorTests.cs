@@ -139,36 +139,39 @@ public sealed class PdfInspectorTests : IDisposable
     public void McpToolRegistry_GetToolsForKinds_DynamicallyAssemblesExpectedCounts()
     {
         var pdfOnly = McpToolRegistry.GetToolsForKinds(["pdf"]);
-        Assert.Equal(10, pdfOnly.Count);
+        Assert.Equal(16, pdfOnly.Count);
         var pdfNames = pdfOnly.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("pdf_read_pages", pdfNames);
+        Assert.Contains("skill_list", pdfNames);
         Assert.DoesNotContain("excel_apply_edits", pdfNames);
         Assert.DoesNotContain("word_propose_edit", pdfNames);
 
         var wordOnly = McpToolRegistry.GetToolsForKinds(["docx"]);
-        Assert.Equal(11, wordOnly.Count);
+        Assert.Equal(13, wordOnly.Count);
         var wordNames = wordOnly.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("word_propose_edit", wordNames);
+        Assert.Contains("skill_load", wordNames);
         Assert.DoesNotContain("excel_apply_edits", wordNames);
         Assert.DoesNotContain("pdf_read_pages", wordNames);
 
         var excelOnly = McpToolRegistry.GetToolsForKinds(["xlsx"]);
-        Assert.Equal(12, excelOnly.Count);
+        Assert.Equal(16, excelOnly.Count);
         var excelNames = excelOnly.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("excel_apply_edits", excelNames);
+        Assert.Contains("skill_list", excelNames);
         Assert.DoesNotContain("word_propose_edit", excelNames);
         Assert.DoesNotContain("pdf_read_pages", excelNames);
 
         var pdfAndExcel = McpToolRegistry.GetToolsForKinds(["pdf", "excel"]);
-        Assert.Equal(18, pdfAndExcel.Count);
+        Assert.Equal(26, pdfAndExcel.Count);
         var splitNames = pdfAndExcel.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("pdf_read_pages", splitNames);
         Assert.Contains("excel_apply_edits", splitNames);
         Assert.DoesNotContain("word_propose_edit", splitNames);
 
-        Assert.Equal(32, McpToolRegistry.GetToolsForKinds(null).Count);
-        Assert.Equal(32, McpToolRegistry.GetToolsForKinds([]).Count);
-        Assert.Equal(32, McpToolRegistry.GetToolsForKinds(["all"]).Count);
+        Assert.Equal(44, McpToolRegistry.GetToolsForKinds(null).Count);
+        Assert.Equal(44, McpToolRegistry.GetToolsForKinds([]).Count);
+        Assert.Equal(44, McpToolRegistry.GetToolsForKinds(["all"]).Count);
     }
 
     private static void CreateTestPdfWithHiddenText(string path)

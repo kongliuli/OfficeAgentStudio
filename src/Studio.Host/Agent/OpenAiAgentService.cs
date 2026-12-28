@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using Studio.Host.GitEngine;
 using Studio.Host.Mcp;
+using Studio.Host.Skills;
 
 namespace Studio.Host.Agent;
 
@@ -29,7 +30,8 @@ public sealed record ChatRequest(
     string? ResumeApprovalId = null,
     string? ResumeToolName = null,
     string? ResumeArgumentsJson = null,
-    string? Locale = null);
+    string? Locale = null,
+    string? ActiveSkill = null);
 
 public sealed record ChatStepDto(
     string ToolName,
@@ -64,13 +66,18 @@ public sealed class OpenAiAgentService : IDisposable
 
     private readonly StudioMcpToolExecutor _toolExecutor;
     private readonly SqliteHotSnapshotEngine _hotEngine;
+    private readonly SkillCatalogService? _skillCatalog;
     private readonly HttpClient _http;
     private readonly HttpClient _directHttp;
 
-    public OpenAiAgentService(StudioMcpToolExecutor toolExecutor, SqliteHotSnapshotEngine hotEngine)
+    public OpenAiAgentService(
+        StudioMcpToolExecutor toolExecutor,
+        SqliteHotSnapshotEngine hotEngine,
+        SkillCatalogService? skillCatalog = null)
     {
         _toolExecutor = toolExecutor;
         _hotEngine = hotEngine;
+        _skillCatalog = skillCatalog;
         _http = CreateResilientClient(useProxy: true);
         _directHttp = CreateResilientClient(useProxy: false);
     }
@@ -146,6 +153,15 @@ public sealed class OpenAiAgentService : IDisposable
         var mcpTools = McpToolRegistry.GetToolsForKinds(activeKinds);
         var openAiTools = ConvertMcpToolsToOpenAiTools(mcpTools);
 
+        var lastUserPrompt = request.Messages
+            .LastOrDefault(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))
+            ?.Content?.Trim() ?? string.Empty;
+
+        var activeSkill = TryLoadActivatedSkill(request.ActiveSkill, lastUserPrompt);
+        var maxRounds = activeSkill is not null
+            ? Math.Clamp(activeSkill.Metadata.MaxRounds, MaxToolRounds, 20)
+            : MaxToolRounds;
+
         var conversation = new JsonArray
         {
             new JsonObject
@@ -154,6 +170,23 @@ public sealed class OpenAiAgentService : IDisposable
                 ["content"] = BuildSystemPrompt(request.WorkspaceId, request.BranchId, request.DocumentId, activeKinds, request.Locale)
             }
         };
+
+        if (activeSkill is not null)
+        {
+            var isEnglish = !string.IsNullOrWhiteSpace(request.Locale) &&
+                request.Locale.Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+            var skillHeader = isEnglish
+                ? $"Activated skill '{activeSkill.Name}' (max_rounds={maxRounds}). Follow the workflow below carefully:"
+                : $"已激活技能「{activeSkill.Name}」（本轮最多可执行 {maxRounds} 轮工具调用）。请遵循以下操作流程：";
+            var truncatedNote = activeSkill.Truncated
+                ? (isEnglish ? "\n\n[Note: skill content was truncated at the 64 KB limit.]" : "\n\n[提示：技能内容超过 64 KB 上限已截断。]")
+                : string.Empty;
+            conversation.Add(new JsonObject
+            {
+                ["role"] = "system",
+                ["content"] = $"{skillHeader}\n\n{activeSkill.Content}{truncatedNote}"
+            });
+        }
 
         foreach (var msg in request.Messages.TakeLast(20))
         {
@@ -167,14 +200,10 @@ public sealed class OpenAiAgentService : IDisposable
             });
         }
 
-        var lastUserPrompt = request.Messages
-            .LastOrDefault(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))
-            ?.Content?.Trim() ?? string.Empty;
-
         string? lastDeferredSnapshotJson = null;
         string? lastDeferredCommitSummary = null;
 
-        for (var round = 0; round < MaxToolRounds; round++)
+        for (var round = 0; round < maxRounds; round++)
         {
             var payload = new JsonObject
             {
@@ -456,10 +485,48 @@ public sealed class OpenAiAgentService : IDisposable
         return list;
     }
 
-    private static string BuildSystemPrompt(string workspaceId, string branchId, string documentId, string[] activeKinds, string? locale = null)
+    private SkillLoadResult? TryLoadActivatedSkill(string? explicitSkill, string lastUserPrompt)
+    {
+        if (_skillCatalog is null) return null;
+
+        var candidate = !string.IsNullOrWhiteSpace(explicitSkill)
+            ? explicitSkill.Trim()
+            : ExtractLeadingSlashSkill(lastUserPrompt);
+        if (string.IsNullOrWhiteSpace(candidate)) return null;
+
+        try
+        {
+            var enabled = _skillCatalog.ListSkills(includeDisabled: false);
+            if (!enabled.Any(s => string.Equals(s.Metadata.Name, candidate, StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+            return _skillCatalog.LoadSkill(candidate);
+        }
+        catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or FileNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private static string? ExtractLeadingSlashSkill(string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt) || prompt[0] != '/') return null;
+        var span = prompt.AsSpan(1);
+        var len = 0;
+        while (len < span.Length && !char.IsWhiteSpace(span[len]))
+        {
+            len++;
+        }
+        return len > 0 ? span[..len].ToString() : null;
+    }
+
+    private string BuildSystemPrompt(string workspaceId, string branchId, string documentId, string[] activeKinds, string? locale = null)
     {
         var isEnglish = !string.IsNullOrWhiteSpace(locale) &&
             locale.Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+
+        var skillSummaryBlock = BuildSkillCatalogSummary(activeKinds, isEnglish);
 
         if (isEnglish)
         {
@@ -484,7 +551,7 @@ public sealed class OpenAiAgentService : IDisposable
                 1. Respond in clear, natural English. Never expose raw JSON, internal tool names, protocol jargon, or commit hashes.
                 2. Actively call the appropriate tools whenever the user asks to inspect, analyze, edit, highlight, or review the document; never fabricate data.
                 3. Whenever calling a mutating tool, always provide commit_message with a concise 4–12 word English summary of what changed (e.g. "Add Total row with Q3/Q4 SUM formulas", "Revise paragraph 2 growth rate to 20%").
-                4. After editing, summarize what you changed clearly and reassure the user that a version layer has been saved and can be restored anytime.
+                4. After editing, summarize what you changed clearly and reassure the user that a version layer has been saved and can be restored anytime.{skillSummaryBlock}
                 """;
         }
 
@@ -509,8 +576,37 @@ public sealed class OpenAiAgentService : IDisposable
             1. 面向普通办公用户，用简洁自然的中文回答；不要向用户展示 JSON、工具名、技术协议名或提交哈希。
             2. 当用户让你查看、分析、修改、高亮或审阅当前文档时，主动调用合适的工具，不要凭空编造数据。
             3. 每次调用会修改文档的工具时，必须填写 commit_message 参数，用一句 8～24 字的中文小总结清晰概括本次改了什么（例如“新增合计行并计算 Q3/Q4 总额”、“将第 2 段增长率修订为 20%”、“在第 1 页高亮标出云算力风险”），严禁留空或只写“AI 自动更新”。
-            4. 修改文档后，清晰概括你改了哪些内容，并告知已自动保存历史版本，随时可以撤销恢复。
+            4. 修改文档后，清晰概括你改了哪些内容，并告知已自动保存历史版本，随时可以撤销恢复。{skillSummaryBlock}
             """;
+    }
+
+    private string BuildSkillCatalogSummary(string[] activeKinds, bool isEnglish)
+    {
+        if (_skillCatalog is null) return string.Empty;
+        var matching = _skillCatalog.ListSkills(activeKinds, includeDisabled: false);
+        if (matching.Count == 0) return string.Empty;
+
+        var sb = new StringBuilder();
+        sb.AppendLine();
+        sb.AppendLine();
+        if (isEnglish)
+        {
+            sb.AppendLine("Available domain skills (call skill_load with the skill name when a task matches):");
+            foreach (var skill in matching)
+            {
+                sb.Append("- ").Append(skill.Metadata.Name).Append(": ").AppendLine(skill.Metadata.Description);
+            }
+        }
+        else
+        {
+            sb.AppendLine("可用领域技能（遇到对应任务时，请先调用 skill_load 加载完整流程）：");
+            foreach (var skill in matching)
+            {
+                sb.Append("- ").Append(skill.Metadata.Name).Append("：").AppendLine(skill.Metadata.Description);
+            }
+        }
+
+        return sb.ToString().TrimEnd();
     }
 
     private static JsonObject ParseArgsObject(string? rawJson)
@@ -593,16 +689,42 @@ public sealed class OpenAiAgentService : IDisposable
         {
             var action = argsObj["action"]?.GetValue<string>()?.ToLowerInvariant();
             var newName = argsObj["new_sheet_name"]?.GetValue<string>();
+            var targetName = argsObj["target_sheet_name"]?.GetValue<string>();
+            var range = argsObj["range_a1"]?.GetValue<string>();
             return action switch
             {
                 "add_sheet" => $"新建工作表「{newName ?? sheet ?? "新工作表"}」",
+                "copy_sheet" => $"复制工作表「{sheet ?? "当前表"}」为「{targetName ?? newName ?? "副本"}」",
                 "delete_sheet" => $"删除工作表「{sheet ?? "当前表"}」",
                 "rename_sheet" => $"重命名工作表为「{newName ?? sheet ?? ""}」",
+                "merge_cells" => $"合并「{sheet ?? "当前表"}」{range ?? ""} 单元格",
+                "unmerge_cells" => $"拆分「{sheet ?? "当前表"}」{range ?? ""} 合并单元格",
                 "insert_rows" => $"在「{sheet ?? "当前表"}」插入行",
                 "delete_rows" => $"在「{sheet ?? "当前表"}」删除行",
                 "insert_columns" => $"在「{sheet ?? "当前表"}」插入列",
                 "delete_columns" => $"在「{sheet ?? "当前表"}」删除列",
                 "freeze_panes" => $"冻结「{sheet ?? "当前表"}」窗格",
+                _ => DescribeToolFriendly(toolName)
+            };
+        }
+
+        if (toolName == "excel_write_table")
+        {
+            var rowCount = argsObj["rows"] is JsonArray arr ? arr.Count : 0;
+            return $"向「{sheet ?? "当前表"}」写入结构化数据表（{rowCount} 行）";
+        }
+
+        if (toolName == "excel_transform_range")
+        {
+            var op = argsObj["operation"]?.GetValue<string>()?.ToLowerInvariant();
+            var range = argsObj["range_a1"]?.GetValue<string>() ?? "";
+            return op switch
+            {
+                "sort" => $"对「{sheet ?? "当前表"}」{range} 排序",
+                "deduplicate" => $"对「{sheet ?? "当前表"}」{range} 去重",
+                "fill_down" => $"对「{sheet ?? "当前表"}」{range} 向下填充",
+                "clear_contents" => $"清空「{sheet ?? "当前表"}」{range} 内容",
+                "auto_fit_columns" => $"自适应「{sheet ?? "当前表"}」{range} 列宽",
                 _ => DescribeToolFriendly(toolName)
             };
         }
@@ -656,18 +778,32 @@ public sealed class OpenAiAgentService : IDisposable
         "ppt_audit_layout" => "检查幻灯片排版",
         "excel_query_and_aggregate" => "筛选与聚合统计表格数据",
         "excel_search_and_replace" => "批量查找替换表格内容",
+        "excel_write_table" => "写入结构化数据表与汇总行",
+        "excel_transform_range" => "执行区域排序/去重/填充/列宽优化",
         "word_search_and_replace" => "修订模式批量查找替换",
         "word_insert_structure" => "插入文档章节与表格",
         "pdf_search_text" => "全文检索 PDF 内容",
         "pdf_extract_tables" => "提取 PDF 结构化表格",
+        "pdf_export_baked" => "烘焙导出实体 PDF",
+        "pdf_manage_pages" => "执行 PDF 页面工程操作",
+        "pdf_inspect_forms" => "读取 PDF 表单字段",
+        "pdf_render_page_image" => "渲染 PDF 页面图像",
         "ppt_read_slides_batch" => "批量读取多页幻灯片",
         "ppt_search_and_replace" => "全稿批量查找替换",
+        "ppt_create_slide" => "基于母版新建幻灯片",
+        "ppt_manage_shapes" => "编辑幻灯片形状与布局",
+        "ppt_manage_media" => "插入或替换幻灯片图片",
+        "ppt_manage_tables_and_charts" => "编辑幻灯片表格与图表",
+        "skill_list" => "浏览可用技能列表",
+        "skill_load" => "加载领域技能流程",
         _ => "执行文档操作"
     };
 
     private static string? ExtractTargetAnchor(string toolName, JsonObject argsObj)
     {
         if (argsObj["range_a1"]?.GetValue<string>() is { Length: > 0 } rangeA1) return rangeA1;
+        if (argsObj["trace_cell_a1"]?.GetValue<string>() is { Length: > 0 } traceCellA1) return traceCellA1;
+        if (argsObj["start_a1"]?.GetValue<string>() is { Length: > 0 } startA1) return startA1;
         if (argsObj["anchor"]?.GetValue<string>() is { Length: > 0 } anchor) return anchor;
         if (argsObj["block_id"]?.GetValue<string>() is { Length: > 0 } blockId) return blockId;
         if (argsObj["shape_id"]?.GetValue<string>() is { Length: > 0 } shapeId) return shapeId;
