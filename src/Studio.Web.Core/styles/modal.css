@@ -1,0 +1,146 @@
+/* src/Studio.Web.Core/styles/modal.css
+ * Shared AI Model Settings Modal & System Activity Trace
+ */
+
+.oas-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--oas-bg-backdrop);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--oas-space-4);
+  z-index: var(--oas-z-modal);
+}
+
+.oas-modal-card {
+  width: min(520px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: var(--oas-radius-lg);
+  background: var(--oas-bg-surface);
+  border: 1px solid var(--oas-border-soft);
+  box-shadow: var(--oas-shadow-lg);
+  padding: var(--oas-space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--oas-space-4);
+}
+
+.oas-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--oas-space-3);
+}
+
+.oas-modal-title {
+  font-size: var(--oas-text-lg);
+  font-weight: 600;
+  color: var(--oas-text-main);
+}
+
+.oas-modal-sub {
+  margin-top: 2px;
+  font-size: var(--oas-text-xs);
+  color: var(--oas-text-muted);
+}
+
+.oas-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.oas-preset-chip {
+  padding: 5px 11px;
+  border-radius: var(--oas-radius-pill);
+  border: 1px solid var(--oas-border-strong);
+  background: var(--oas-bg-subtle);
+  color: var(--oas-text-secondary);
+  font-family: inherit;
+  font-size: var(--oas-text-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.oas-preset-chip:hover {
+  background: var(--oas-accent-soft);
+  border-color: var(--oas-accent);
+  color: var(--oas-accent);
+}
+
+.oas-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oas-space-3);
+}
+
+.oas-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oas-field-label {
+  font-size: var(--oas-text-xs);
+  font-weight: 600;
+  color: var(--oas-text-secondary);
+}
+
+.oas-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--oas-space-3);
+  padding-top: var(--oas-space-2);
+  border-top: 1px solid var(--oas-border-soft);
+}
+
+.oas-cfg-status {
+  font-size: var(--oas-text-xs);
+  color: var(--oas-text-muted);
+}
+
+.oas-modal-footer-btns {
+  display: flex;
+  align-items: center;
+  gap: var(--oas-space-2);
+}
+
+.oas-dev-details {
+  border-top: 1px solid var(--oas-border-soft);
+  padding-top: var(--oas-space-3);
+  font-size: var(--oas-text-xs);
+  color: var(--oas-text-secondary);
+}
+
+.oas-dev-details summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.oas-trace-list {
+  margin-top: var(--oas-space-2);
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oas-trace-card {
+  padding: 6px 8px;
+  border-radius: var(--oas-radius-xs);
+  background: var(--oas-bg-subtle);
+  border: 1px solid var(--oas-border-soft);
+}
+
+.oas-trace-pre {
+  margin-top: 3px;
+  white-space: pre-wrap;
+  font-family: var(--oas-font-mono);
+  font-size: var(--oas-text-2xs);
+  color: var(--oas-text-muted);
+}

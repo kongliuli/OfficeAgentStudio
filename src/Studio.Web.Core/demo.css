@@ -1,0 +1,110 @@
+/* src/Studio.Web.Core/demo.css
+ * Styles for the mock WordAgent modality canvas used in demo.html
+ */
+
+.demo-canvas {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--oas-bg-canvas);
+}
+
+.demo-viewer-toolbar {
+  height: 40px;
+  padding: 0 var(--oas-space-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--oas-space-2);
+  background: var(--oas-bg-surface);
+  border-bottom: 1px solid var(--oas-border-soft);
+  flex-shrink: 0;
+}
+
+.demo-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.demo-toolbar-title {
+  font-size: var(--oas-text-sm);
+  font-weight: 600;
+  color: var(--oas-text-main);
+}
+
+.demo-pill {
+  padding: 2px 8px;
+  border-radius: var(--oas-radius-pill);
+  background: var(--oas-accent-soft);
+  color: var(--oas-accent);
+  font-size: var(--oas-text-xs);
+  font-weight: 600;
+}
+
+.demo-page-scroll {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: var(--oas-space-5) var(--oas-space-4) 96px;
+  display: flex;
+  justify-content: center;
+}
+
+.demo-doc-paper {
+  width: min(740px, 100%);
+  background: var(--oas-bg-surface);
+  border: 1px solid var(--oas-border-soft);
+  border-radius: var(--oas-radius-md);
+  box-shadow: var(--oas-shadow-sm);
+  padding: 32px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--oas-space-4);
+}
+
+.demo-block {
+  padding: 10px 12px;
+  border-radius: var(--oas-radius-sm);
+  border: 1px solid transparent;
+  transition: background var(--oas-duration-fast) var(--oas-ease-standard),
+    border-color var(--oas-duration-fast) var(--oas-ease-standard);
+}
+
+.demo-block.is-focused {
+  background: var(--oas-accent-subtle);
+  border-color: var(--oas-accent);
+}
+
+.demo-block-h1 {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--oas-text-main);
+}
+
+.demo-block-h2 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--oas-text-main);
+}
+
+.demo-block-p {
+  font-size: var(--oas-text-base);
+  color: var(--oas-text-secondary);
+  line-height: 1.7;
+}
+
+.demo-rev-del {
+  background: var(--oas-danger-soft);
+  color: var(--oas-danger);
+  text-decoration: line-through;
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.demo-rev-ins {
+  background: var(--oas-success-soft);
+  color: var(--oas-success);
+  text-decoration: underline;
+  padding: 0 3px;
+  border-radius: 3px;
+}
