@@ -112,6 +112,10 @@ app.Use(async (ctx, next) =>
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.MapGet("/excel", (HttpContext ctx) => Results.Redirect($"/apps/excel/index.html{ctx.Request.QueryString.Value}"));
+app.MapGet("/word", (HttpContext ctx) => Results.Redirect($"/apps/word/index.html{ctx.Request.QueryString.Value}"));
+app.MapGet("/apps/excel", (HttpContext ctx) => Results.Redirect($"/apps/excel/index.html{ctx.Request.QueryString.Value}"));
+app.MapGet("/apps/word", (HttpContext ctx) => Results.Redirect($"/apps/word/index.html{ctx.Request.QueryString.Value}"));
 app.MapFallbackToFile("index.html");
 app.UseWebSockets();
 
