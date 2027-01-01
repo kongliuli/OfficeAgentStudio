@@ -93,7 +93,8 @@ public sealed record CreateBranchHttpRequest(
     string? WorkspaceId,
     string NewBranchId,
     string? SourceBranchId = "main",
-    string? FromCommitId = null);
+    string? FromCommitId = null,
+    string? DocumentId = null);
 
 public sealed record PptEditHttpRequest(
     string WorkspaceId,

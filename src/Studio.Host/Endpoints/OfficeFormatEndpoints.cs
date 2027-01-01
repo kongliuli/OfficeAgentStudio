@@ -1,7 +1,9 @@
+using System.Text.Json;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
 using Studio.Host.Bridge;
+using Studio.Host.GitEngine;
 using Studio.Host.Workspace;
 
 namespace Studio.Host.Endpoints;
@@ -21,14 +23,36 @@ public static class OfficeFormatEndpoints
     {
         app.MapGet("/api/excel/snapshot", async (
             string documentId,
+            string? workspaceId,
+            string? branchId,
+            WorkspaceStateRegistry state,
+            SqliteHotSnapshotEngine hotEngine,
             WorkspaceDocumentCatalog catalog,
             CancellationToken ct) =>
         {
             try
             {
+                if (!string.IsNullOrWhiteSpace(branchId))
+                {
+                    var wsId = string.IsNullOrWhiteSpace(workspaceId) ? state.DefaultWorkspaceId : workspaceId.Trim();
+                    var brId = branchId.Trim();
+                    var headCommitId = await hotEngine.GetBranchHeadCommitIdAsync(wsId, brId, ct, documentId);
+                    if (!string.IsNullOrWhiteSpace(headCommitId))
+                    {
+                        var restored = await hotEngine.ReconstructStateAsync(wsId, headCommitId, ct);
+                        return Results.Ok(new
+                        {
+                            documentId,
+                            branchId = brId,
+                            commitId = restored.CommitId,
+                            snapshotJson = restored.SnapshotJson
+                        });
+                    }
+                }
+
                 var json = await catalog.GetExcelUniverJsonAsync(documentId, ct);
                 if (json is null) return Results.NotFound(new { error = $"Excel snapshot '{documentId}' not found." });
-                return Results.Ok(new { documentId, snapshotJson = json });
+                return Results.Ok(new { documentId, branchId = branchId?.Trim(), snapshotJson = json });
             }
             catch (ArgumentException ex)
             {
@@ -93,14 +117,42 @@ public static class OfficeFormatEndpoints
     {
         app.MapGet("/api/word/projection", async (
             string? documentId,
+            string? workspaceId,
+            string? branchId,
+            WorkspaceStateRegistry state,
+            SqliteHotSnapshotEngine hotEngine,
             WordDocumentStore wordStore,
             CancellationToken ct) =>
         {
             try
             {
                 var docId = string.IsNullOrWhiteSpace(documentId) ? "report-q4-01" : documentId.Trim();
+                if (!string.IsNullOrWhiteSpace(branchId))
+                {
+                    var wsId = string.IsNullOrWhiteSpace(workspaceId) ? state.DefaultWorkspaceId : workspaceId.Trim();
+                    var brId = branchId.Trim();
+                    var headCommitId = await hotEngine.GetBranchHeadCommitIdAsync(wsId, brId, ct, docId);
+                    if (!string.IsNullOrWhiteSpace(headCommitId))
+                    {
+                        var restored = await hotEngine.ReconstructStateAsync(wsId, headCommitId, ct);
+                        var branchProjection = JsonSerializer.Deserialize<WordProjectionResult>(
+                            restored.SnapshotJson,
+                            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                        if (branchProjection is not null)
+                        {
+                            return Results.Ok(new
+                            {
+                                documentId = docId,
+                                branchId = brId,
+                                commitId = restored.CommitId,
+                                projection = branchProjection
+                            });
+                        }
+                    }
+                }
+
                 var projection = await wordStore.GetProjectionAsync(docId, ct);
-                return Results.Ok(new { documentId = docId, projection });
+                return Results.Ok(new { documentId = docId, branchId = branchId?.Trim(), projection });
             }
             catch (Exception ex) when (ex is ArgumentException or FileNotFoundException)
             {

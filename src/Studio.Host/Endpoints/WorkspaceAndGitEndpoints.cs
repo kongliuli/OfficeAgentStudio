@@ -202,7 +202,7 @@ public static class WorkspaceAndGitEndpoints
                 var wsId = string.IsNullOrWhiteSpace(req.WorkspaceId) ? state.DefaultWorkspaceId : req.WorkspaceId.Trim();
                 var baseCommit = !string.IsNullOrWhiteSpace(req.FromCommitId)
                     ? req.FromCommitId.Trim()
-                    : await hotEngine.GetBranchHeadCommitIdAsync(wsId, req.SourceBranchId ?? "main", ct);
+                    : await hotEngine.GetBranchHeadCommitIdAsync(wsId, req.SourceBranchId ?? "main", ct, req.DocumentId);
 
                 if (string.IsNullOrWhiteSpace(baseCommit))
                 {
