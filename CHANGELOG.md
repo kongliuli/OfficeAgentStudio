@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased (v2.1.0 — 4-Product Independent Architecture & Regression Gate)
+
+- **Documentation Sync (`Code-Done = Docs-Synced`)**: Synchronized `README.md`, `README.en.md`, `docs/agent-integration.md`, `docs/QUICKSTART.md`, and `CHANGELOG.md` for the split architecture (`Studio.Core` + `Studio.Web.Core` + 4 standalone products `ExcelAgent` / `WordAgent` / `PdfAgent` / `PptAgent`, no 4-in-1 launcher), independent default ports (`5181`–`5184`), dedicated `/mcp/{kind}` HTTP & `--stdio` endpoints, new unified UI shell (48px minimal top bar + right 4-Tab context sidebar + floating bottom AI Motion Replay capsule + 4 dedicated product workbenches), and removed stale hardcoded local paths.
+- **Automated Regression Gate & 4-Product Verification Scripts (`scripts/`)**:
+  - Added `scripts/products.config.mjs` with shared metadata, CLI/env overrides, and automatic discovery of standalone product hosts (`ExcelAgent`, `WordAgent`, `PdfAgent`, `PptAgent`) with seamless pre-merge fallback to `Studio.Host`.
+  - Added `scripts/smoke-product.mjs` for per-product startup/health, security headers, isolated `/mcp/{kind}` Streamable HTTP tool verification, `--stdio` proxy checks, isolated temporary `Studio__DataDir`, and `--dry-run` support.
+  - Added cross-platform `scripts/publish-products.mjs` and updated `scripts/publish-local.ps1` (`-Product all|excel|word|pdf|ppt`) and `scripts/smoke-published.mjs` for single-product and full-suite publish verification.
+  - Added `scripts/regression-gate.mjs` as the unified CI/local regression gate (script syntax checks, `dotnet test`, frontend Excel bridge unit tests, 4-product HTTP/MCP/stdio smoke, and optional `--with-publish` artifact verification).
+- **Cross-Platform Test Reliability (Linux & Windows)**:
+  - Normalized backslash separators in `DocumentIdGuard.ResolveSafePath` so Windows-style traversal paths are rejected on Linux/macOS as well as Windows.
+  - Fixed `Studio.Host.csproj` `Skills\builtin` `<Content>` copy rule with explicit lowercase `Link` so `skills/builtin/` resolves reliably on case-sensitive filesystems.
+  - Prioritized standalone `.ttf` fonts (including Linux CJK TTFs) ahead of `.ttc` font collections in `StudioPdfFontResolver` for PDFsharp 6.1.1 Linux compatibility (`59/59` xUnit tests passing).
+
 ## v2.0.0
 
 - Deepened Excel MCP tooling (`excel_write_table`, `excel_transform_range`, cursor pagination, rich cell styles, merges/sheet copy, DFS formula cycle detection) and introduced the unified multi-cursor presence engine & HUD (`CanvasCursorRegistry`, `/api/canvas/cursors`, `replay-engine.js`).

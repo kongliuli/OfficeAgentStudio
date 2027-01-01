@@ -32,16 +32,20 @@ public sealed class StudioPdfFontResolver : IFontResolver
         @"C:\Windows\Fonts\simkai.ttf",
         @"C:\Windows\Fonts\simfang.ttf",
         @"C:\Windows\Fonts\msyh.ttf",
-        // Linux 常见 CJK 字体
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        // Linux 独立 TTF CJK 字体（PDFsharp 6.1.1 对 .ttc 支持不完整，优先选择独立 .ttf）
+        "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
+        "/usr/share/fonts/opentype/ipafont-mincho/ipam.ttf",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        // 回退至 Latin TTF
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        // 回退至 Latin 独立 TTF
         @"C:\Windows\Fonts\arial.ttf",
         @"C:\Windows\Fonts\segoeui.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        // 最后兜底 .ttc
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
     ];
 
     private static readonly string[] LatinCandidates =
