@@ -2,17 +2,29 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  REPO_ROOT,
+  STUDIO_METADATA,
+  findHeadlessBrowser,
+  getDotnetExe,
+  terminateProcess
+} from './products.config.mjs';
 
-const BASE_URL = 'http://localhost:5082';
+const BASE_URL = process.env.STUDIO_E2E_SPLIT_URL || 'http://127.0.0.1:5082';
 const WORKSPACE_ID = 'studio-split';
 const BRANCH_ID = 'main';
 const EXCEL_DOC_ID = 'fin-model-01';
 const PDF_DOC_ID = 'filing-q4-01';
+const EXPECTED_SPLIT_TOOLS = 26; // 4 shared + 2 skills + 10 pdf + 10 excel
 
-const ROOT = 'V:\\熔铸源码仓\\02-源码仓\\OfficeAgentStudio';
-const HOST_DLL = path.join(ROOT, 'src', 'Studio.Host', 'bin', 'Debug', 'net10.0', 'Studio.Host.dll');
-const EDGE_EXE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const DOTNET_EXE = 'C:\\Program Files\\dotnet\\dotnet.exe';
+const HOST_DIR = path.join(REPO_ROOT, 'src', 'Studio.Host');
+const HOST_DLL = path.join(HOST_DIR, 'bin', 'Debug', 'net10.0', 'Studio.Host.dll');
+const BROWSER_EXE = findHeadlessBrowser();
+const DOTNET_EXE = getDotnetExe();
+
+if (!BROWSER_EXE) {
+  throw new Error('No headless Chromium/Chrome/Edge browser found. Set CHROME_EXE or BROWSER_EXE.');
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function assert(cond, msg) {
@@ -37,7 +49,7 @@ async function callMcpTool(name, args) {
     {
       'Mcp-Method': 'tools/call',
       'Mcp-Name': name,
-      'Mcp-Protocol-Version': '2026-07-28'
+      'Mcp-Protocol-Version': STUDIO_METADATA.stdioProtocolVersion
     }
   );
   if (resp.isError) {
@@ -75,17 +87,19 @@ async function waitForSplitCanvas(timeoutMs = 25000) {
       await sleep(500);
     }
   }
-  throw new Error('Headless Edge split canvas did not attach in time.');
+  throw new Error('Headless browser split canvas did not attach in time.');
 }
 
-const edgeProfileDir = path.join(os.tmpdir(), `studio-edge-pdf-${Date.now()}`);
+const browserProfileDir = path.join(os.tmpdir(), `studio-browser-pdf-${Date.now()}`);
+const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oas-e2e-pdf-split-'));
 const hostProc = spawn(DOTNET_EXE, [HOST_DLL, '--urls', BASE_URL], {
-  cwd: path.join(ROOT, 'src', 'Studio.Host'),
-  env: { ...process.env, PATH: `C:\\Program Files\\dotnet;C:\\Program Files\\Git\\cmd;${process.env.PATH ?? ''}` },
-  stdio: ['ignore', 'pipe', 'pipe']
+  cwd: HOST_DIR,
+  env: { ...process.env, Studio__DataDir: tempDataDir },
+  stdio: ['ignore', 'pipe', 'pipe'],
+  windowsHide: true
 });
 
-let edgeProc = null;
+let browserProc = null;
 
 try {
   await waitForReady();
@@ -101,31 +115,33 @@ try {
   assert(viewerRes.ok, `pdf-viewer.js returned HTTP ${viewerRes.status}`);
   console.log(`  OK -> pdfium.wasm (${wasmCt}), pdfium.browser.mjs, pdf-viewer.js all served offline`);
 
-  console.log('[2/5] Launching headless Edge in split mode (PDF + Excel)...');
-  edgeProc = spawn(EDGE_EXE, [
+  console.log(`[2/5] Launching headless browser (${BROWSER_EXE}) in split mode (PDF + Excel)...`);
+  const browserArgs = [
     '--headless=new',
     '--disable-gpu',
     '--no-first-run',
     '--no-default-browser-check',
-    `--user-data-dir=${edgeProfileDir}`,
+    `--user-data-dir=${browserProfileDir}`,
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     `${BASE_URL}/?workspace=${WORKSPACE_ID}&mode=split&doc=${EXCEL_DOC_ID}&pdfDoc=${PDF_DOC_ID}`
-  ], { stdio: 'ignore' });
+  ];
+  browserProc = spawn(BROWSER_EXE, browserArgs, { stdio: 'ignore' });
 
   const inspected = await waitForSplitCanvas();
   console.log(`  OK -> Split canvas attached, Excel sheets: ${inspected.sheets.map((s) => s.sheet_name).join(', ')}`);
 
-  console.log('[3/5] Syncing active kinds [pdf, excel] & verifying dynamic tools/list = 14...');
+  console.log(`[3/5] Syncing active kinds [pdf, excel] & verifying dynamic tools/list = ${EXPECTED_SPLIT_TOOLS}...`);
   const activeRes = await postJson(`${BASE_URL}/api/workspace/active-kinds`, {
     workspaceId: WORKSPACE_ID,
     documentKinds: ['pdf', 'excel']
   });
-  assert(activeRes.activeToolCount === 14, `Expected 14 tools, got ${activeRes.activeToolCount}`);
+  assert(activeRes.activeToolCount === EXPECTED_SPLIT_TOOLS, `Expected ${EXPECTED_SPLIT_TOOLS} tools, got ${activeRes.activeToolCount}`);
   const listRes = await postJson(
     `${BASE_URL}/mcp`,
     { workspace_id: WORKSPACE_ID },
     { 'Mcp-Method': 'tools/list' }
   );
-  assert(listRes.tools.length === 14, `Expected tools/list length 14, got ${listRes.tools.length}`);
+  assert(listRes.tools.length === EXPECTED_SPLIT_TOOLS, `Expected tools/list length ${EXPECTED_SPLIT_TOOLS}, got ${listRes.tools.length}`);
   console.log(`  OK -> Dynamic tools/list returned ${listRes.tools.length} tools for split mode`);
 
   console.log('[4/5] Calling pdf_read_pages (triggers pdf_focus_highlight push)...');
@@ -161,10 +177,9 @@ try {
   console.error('\nPDF SPLIT E2E FAILED:', err);
   process.exitCode = 1;
 } finally {
-  if (edgeProc) {
-    try { edgeProc.kill('SIGTERM'); } catch {}
-  }
-  try { hostProc.kill('SIGTERM'); } catch {}
-  await sleep(400);
-  try { fs.rmSync(edgeProfileDir, { recursive: true, force: true }); } catch {}
+  await terminateProcess(browserProc);
+  await terminateProcess(hostProc);
+  await sleep(300);
+  try { fs.rmSync(browserProfileDir, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(tempDataDir, { recursive: true, force: true }); } catch {}
 }

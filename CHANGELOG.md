@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Synchronized `README.md`, `README.en.md`, `docs/agent-integration.md`, `docs/QUICKSTART.md`, and `AGENTS.md` with the verified `v2.1.0` baseline (`WordDeepEngine`, 48 MCP tools, 13 Skills, 66 xUnit tests) and the 4-product independent architecture (`ExcelAgent` :5181, `WordAgent` :5182, `PdfAgent` :5183, `PptAgent` :5184 sharing `Studio.Core` + `Studio.Web.Core`, 48px topbar, right-side 4-Tab contextual panel, and floating replay capsule), while documenting current `Studio.Host` (:5180) fallback behavior and removing all hardcoded local Windows drive/install paths.
+- Added modular cross-platform (Linux/macOS/Windows) 4-product verification and release scripts: `scripts/products.config.mjs`, `scripts/publish-products.mjs`, `scripts/smoke-product.mjs`, and `scripts/regression-gate.mjs` (including automated docs-sync, version/count alignment, and hardcoded-path checks).
+- Updated `scripts/smoke-published.mjs`, `scripts/test-stdio.mjs`, `scripts/publish-local.ps1`, `scripts/e2e-runner.mjs`, and `scripts/e2e-pdf-split.mjs` to remove hardcoded local paths, assert exact `v2.1.0` tool/skill counts (`48` total, `16`/`17`/`16`/`17` per product, `13` skills), isolate temp `Studio__DataDir`, and auto-discover standalone product hosts with `Studio.Host` fallback.
+- Fixed Linux cross-platform test issues so all `66/66` xUnit tests pass on both Linux and Windows: explicit lowercase `skills/builtin` & `skills/community` `<Content>` linking in `Studio.Host.csproj`, backslash path-separator normalization in `DocumentIdGuard.ResolveSafePath`, standalone TrueType `.ttf` validation & Linux font fallback in `StudioPdfFontResolver`, and aligned `StudioTelemetry.ServiceVersion` to `2.1.0`.
+
 ## v2.1.0
 
 - Added the **Word Deep Engine** (`WordDeepEngine`) with strict `OpenXmlValidator(Office2019)` compliance: rich paragraph/run formatting & native bullet/decimal lists, hyperlink/Chinese heading/outline-level extraction, table CRUD + rectangular cell merge (`GridSpan`/`VerticalMerge`) + styling, headers/footers with native `PAGE` numbering, page setup (`A4`/`Letter`/`Legal`, orientation, margins), metadata properties, block/table deletion, comment reply/delete, Base64 PNG/JPEG image embedding with aspect-ratio preservation & captions, and clean Markdown export.

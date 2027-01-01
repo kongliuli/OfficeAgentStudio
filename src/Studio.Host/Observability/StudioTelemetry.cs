@@ -7,7 +7,7 @@ namespace Studio.Host.Observability;
 public static class StudioTelemetry
 {
     public const string ServiceName = "office-agent-studio";
-    public const string ServiceVersion = "0.5.0";
+    public const string ServiceVersion = "2.1.0";
 
     public static readonly ActivitySource ActivitySource = new(ServiceName, ServiceVersion);
 
