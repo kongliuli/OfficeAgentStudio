@@ -87,6 +87,11 @@ public sealed partial class OpenXmlPptEngine
         var slideParts = GetOrderedSlideParts(presPart);
 
         var styleResolver = PptStyleResolver.FromPresentation(presPart);
+        var layoutNames = presPart.SlideMasterParts
+            .SelectMany(m => m.SlideLayoutParts)
+            .Select(l => l.SlideLayout?.CommonSlideData?.Name?.Value ?? l.SlideLayout?.Type?.ToString() ?? "Layout")
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
         var slides = new List<PptSlideDetail>();
         var allWarnings = new List<PptLayoutWarning>();
         for (var i = 0; i < slideParts.Count; i++)
@@ -104,7 +109,8 @@ public sealed partial class OpenXmlPptEngine
             FormatAspectRatio(cx, cy),
             slides,
             allWarnings,
-            styleResolver.ToThemeInfo());
+            styleResolver.ToThemeInfo(),
+            layoutNames);
     }
 
     public PptAuditLayoutResult AuditLayout(string pptxPath)

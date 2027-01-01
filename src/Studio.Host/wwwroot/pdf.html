@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self';" />
+  <title data-i18n="app.pdf.name">智办 PDF</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23DC2626'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-size='13' font-family='sans-serif' font-weight='700' fill='%23fff'%3EPDF%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles/studio.css?v=2.1.1" />
+  <link rel="stylesheet" href="./styles/skills.css?v=2.1.1" />
+  <link rel="stylesheet" href="./styles/pdf-deep.css?v=2.1.1" />
+  <link rel="stylesheet" href="./styles/workbench-shared.css?v=2.1.1" />
+</head>
+<body>
+  <div id="studio-layout" class="studio-shell">
+    <header class="wb-topbar">
+      <div class="topbar-left">
+        <div class="wb-brand">
+          <span class="wb-brand-badge tone-pdf" aria-hidden="true">📑</span>
+          <div class="wb-brand-text">
+            <span class="wb-brand-name" data-i18n="app.pdf.name">智办 PDF</span>
+            <span class="wb-brand-sub" data-i18n="pdf.brandSub">PdfAgent</span>
+          </div>
+        </div>
+        <span class="top-sep"></span>
+        <div class="doc-picker-wrap">
+          <select id="doc-select" class="doc-select" data-i18n-title="topbar.doc.title" title="切换当前应用的文档"></select>
+        </div>
+        <span class="sync-pill" data-i18n-title="topbar.sync.title" title="实时同步状态">
+          <span id="ws-dot" class="sync-dot"></span>
+          <span id="ws-status" data-i18n="topbar.sync.connecting">连接中</span>
+        </span>
+      </div>
+
+      <div class="topbar-right">
+        <input id="file-upload-input" type="file" accept=".pdf" hidden />
+        <button id="btn-upload" class="ghost-btn" type="button" data-i18n="topbar.import" data-i18n-title="topbar.import.title">导入</button>
+        <button id="btn-export-baked-top" class="wb-primary-pill" type="button" data-i18n="pdf.tool.exportBaked" data-i18n-title="pdf.tool.exportBakedTitle">物理烘焙导出</button>
+        <button id="btn-export-raw-top" class="ghost-btn" type="button" data-i18n="pdf.tool.downloadRaw">下载原件</button>
+        <button id="btn-lang-topbar" class="ghost-btn lang-switch-btn" type="button" data-i18n="lang.toggle" data-i18n-title="lang.toggle.title">EN</button>
+        <button id="btn-open-settings" class="ghost-btn icon-only" type="button" data-i18n-title="topbar.settings.title" title="AI 模型设置">⚙</button>
+        <button id="btn-toggle-right" class="primary-soft-btn active" type="button" data-i18n-title="topbar.assistant.title">
+          <span class="btn-glyph">✦</span><span data-i18n="topbar.assistant">AI 助手</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace-body">
+      <main id="canvas-stage" class="canvas-stage">
+        <div id="import-top-bar" class="import-top-bar" aria-hidden="true">
+          <div id="import-top-fill" class="import-top-fill"></div>
+        </div>
+
+        <div id="import-loading-overlay" class="import-loading-overlay" role="status" aria-live="polite">
+          <div class="import-loading-card">
+            <div class="import-spinner-wrap">
+              <svg class="import-spinner-ring" viewBox="0 0 56 56" width="56" height="56">
+                <circle class="import-ring-track" cx="28" cy="28" r="23" fill="none" stroke-width="3.5" />
+                <circle class="import-ring-arc" cx="28" cy="28" r="23" fill="none" stroke-width="3.5" stroke-linecap="round" />
+              </svg>
+              <span id="import-loading-icon" class="import-loading-icon">📑</span>
+            </div>
+            <div id="import-loading-title" class="import-loading-title" data-i18n="import.title">正在高速导入文件…</div>
+            <div id="import-loading-meta" class="import-loading-meta" data-i18n="import.stage.prepare">准备传输</div>
+            <div class="import-progress-track">
+              <div id="import-progress-fill" class="import-progress-fill"></div>
+            </div>
+            <div class="import-progress-foot">
+              <span id="import-stage-text" data-i18n="import.stage.upload">1/3 正在高速上传文件…</span>
+              <span id="import-percent-text" class="tabular-nums">0%</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="studio-toast" class="studio-toast" role="status" aria-live="polite"></div>
+
+        <div id="replay-bar" class="replay-bar" role="status" aria-live="polite">
+          <div class="replay-bar-top">
+            <span class="replay-dot"></span>
+            <span class="replay-step-text" data-i18n="replay.defaultTitle">正在重播 AI 操作过程…</span>
+            <div class="replay-controls">
+              <button type="button" class="replay-ctl-btn" data-replay-action="toggle-pause" data-i18n="replay.pause">⏸ 暂停</button>
+              <button type="button" class="replay-ctl-btn" data-replay-action="speed">1x</button>
+              <button type="button" class="replay-ctl-btn" data-replay-action="stop" data-i18n="replay.stop">✕ 结束</button>
+            </div>
+          </div>
+          <div class="replay-progress-track"><div class="replay-progress-fill"></div></div>
+        </div>
+
+        <div id="agent-cursors-layer" class="agent-cursors-layer" aria-hidden="true"></div>
+        <div id="agent-ripple" class="agent-ripple" aria-hidden="true"></div>
+        <div id="agent-ghost-pointer" class="agent-ghost-pointer" aria-hidden="true">
+          <div class="ghost-pointer-head">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M5.5 3.2L19.5 11.4L12.6 13.4L9.7 20.1L5.5 3.2Z"></path>
+            </svg>
+          </div>
+          <span class="ghost-pointer-label" data-i18n="replay.pointerDefault">AI 正在操作</span>
+        </div>
+
+        <div id="approval-banner" class="approval-banner"></div>
+        <div id="drop-overlay" class="drop-overlay">
+          <div class="drop-card">
+            <div class="drop-icon">📑</div>
+            <div class="drop-title" data-i18n="drop.title">松开鼠标即可导入文件</div>
+            <div id="drop-sub-hint" class="drop-sub" data-i18n="drop.sub">仅导入与当前应用匹配的文件格式</div>
+          </div>
+        </div>
+
+        <div id="pdf-app" class="stage-pane visible"></div>
+      </main>
+
+      <div id="resizer-right" class="resizer"></div>
+
+      <!-- Converged Right Sidebar: AI Assistant | Skills | Versions & Presence -->
+      <aside id="assistant-pane" class="assistant-pane" data-i18n-aria="chat.title" aria-label="AI 办公助手">
+        <div class="wb-right-tabs" role="tablist">
+          <button type="button" class="wb-tab-btn active" role="tab" aria-selected="true" data-wb-tab="ai" data-i18n="wb.tab.ai">AI 助手</button>
+          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-wb-tab="skills" data-i18n="wb.tab.skills">技能</button>
+          <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-wb-tab="versions">
+            <span data-i18n="wb.tab.versions">版本与协同</span>
+            <span id="cursor-panel-count" class="wb-tab-badge">0</span>
+          </button>
+        </div>
+
+        <!-- Tab 1: AI Chat -->
+        <section class="wb-tab-panel active" data-wb-panel="ai">
+          <div class="assistant-header">
+            <div class="assistant-title-group">
+              <span class="assistant-avatar">✦</span>
+              <div>
+                <div class="assistant-title" data-i18n="chat.title">AI 办公助手</div>
+                <div id="assistant-context-pill" class="assistant-sub" data-i18n="chat.ready">准备就绪</div>
+              </div>
+            </div>
+            <div class="assistant-header-actions">
+              <button id="btn-model-badge" class="model-pill" type="button" data-i18n="chat.configModel" data-i18n-title="chat.configModel.title">配置模型</button>
+              <button id="btn-clear-chat" class="icon-ghost" type="button" data-i18n-title="chat.clear.title">↺</button>
+            </div>
+          </div>
+
+          <div id="approval-section" class="approval-section">
+            <div class="approval-section-title" data-i18n="chat.pendingTitle">待您确认的操作</div>
+            <div id="approval-list" class="approval-box"></div>
+          </div>
+
+          <div id="chat-messages" class="chat-messages"></div>
+
+          <div class="chat-composer-wrap">
+            <div id="chat-quick-prompts" class="quick-prompts"></div>
+            <div class="chat-composer">
+              <textarea
+                id="chat-input"
+                class="chat-input"
+                rows="2"
+                data-i18n-placeholder="chat.inputPlaceholder"
+                placeholder="直接告诉我你想做什么…"
+              ></textarea>
+              <button id="btn-send-chat" class="send-btn" type="button" data-i18n-title="chat.send.title">↑</button>
+            </div>
+            <div class="composer-hint" data-i18n="chat.hint">按 Enter 发送 · 每次 AI 操作自动录制动画并生成新版本层</div>
+          </div>
+        </section>
+
+        <!-- Tab 2: Agent Skills -->
+        <section class="wb-tab-panel" data-wb-panel="skills" hidden>
+          <div class="wb-panel-scroll">
+            <div class="wb-section-card">
+              <div class="wb-section-head">
+                <div>
+                  <div class="wb-section-title" data-i18n="wb.skills.title">Agent 技能库</div>
+                  <div class="wb-section-sub" data-i18n="wb.skills.sub">按需加载领域 SOP，点击即可插入对话执行</div>
+                </div>
+                <button id="btn-open-skills-drawer" class="soft-btn" type="button" data-i18n="wb.skills.manage">管理全部技能</button>
+              </div>
+              <div id="wb-skills-list" class="pdf-card-stack"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 3: LayerFS Version Graph + Multi-Cursor Presence + Motion Replay -->
+        <section class="wb-tab-panel" data-wb-panel="versions" hidden>
+          <div class="wb-panel-scroll">
+            <div class="wb-section-card">
+              <div class="wb-section-head">
+                <div>
+                  <div class="wb-section-title" data-i18n="wb.presence.title">多光标协同与动作重播</div>
+                  <div class="wb-section-sub" data-i18n="wb.presence.sub">实时查看并发 Agent 光标或重播 AI 操作动画</div>
+                </div>
+              </div>
+              <div class="wb-btn-row">
+                <button id="btn-replay-last" class="soft-btn flex-1" type="button" data-i18n="wb.presence.replayLast">▶ 重播最近 AI 过程</button>
+                <button id="btn-replay-demo" class="soft-btn" type="button" data-i18n="wb.presence.replayDemo">▶ 动画演示</button>
+              </div>
+              <div class="wb-btn-row">
+                <button id="btn-cursor-demo" class="soft-btn flex-1" type="button" data-i18n="cursors.demo">多光标演示</button>
+                <button id="btn-cursor-visibility" class="soft-btn" type="button" data-i18n="cursors.hide">隐藏</button>
+                <button id="btn-cursor-clear" class="soft-btn" type="button" data-i18n="cursors.clear">清除全部</button>
+              </div>
+              <div id="cursor-presence-list" class="cursor-presence-list"></div>
+            </div>
+
+            <div class="wb-section-card">
+              <div class="wb-section-head">
+                <div>
+                  <div class="wb-section-title" data-i18n="wb.versions.title">LayerFS 分层版本线</div>
+                  <div class="wb-section-sub" data-i18n="wb.versions.sub">增量叠层 · 分叉、对比、恢复与单步重播</div>
+                </div>
+              </div>
+              <div class="branch-row">
+                <label class="mini-label" for="branch-select" data-i18n="history.branchLabel">当前轨道</label>
+                <select id="branch-select" class="soft-select flex-1" data-i18n-title="history.branchTitle"></select>
+                <button id="btn-new-branch" class="soft-btn" type="button" data-i18n="history.newBranch">+ 新分叉</button>
+              </div>
+              <div class="drawer-actions">
+                <button id="btn-snapshot" class="soft-btn flex-1" type="button" data-i18n="history.saveBase">保存基础层</button>
+                <button id="btn-diff" class="soft-btn" type="button" disabled data-i18n="history.diff">对比选中层</button>
+              </div>
+              <div id="diff-panel" class="diff-panel"></div>
+              <div id="timeline-list" class="timeline-list wb-embedded-timeline"></div>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- AI Model Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="settings-modal-title" class="modal-title" data-i18n="settings.title">AI 模型设置</h2>
+          <p class="modal-sub" data-i18n="settings.sub">支持本地 Ollama / LM Studio 或任意兼容 OpenAI 接口的云端模型</p>
+        </div>
+        <button id="btn-close-settings" class="icon-close" type="button" data-i18n-title="common.close">✕</button>
+      </div>
+
+      <div class="preset-row">
+        <button class="preset-chip" type="button" data-preset="ollama" data-i18n="settings.preset.ollama">Ollama 本地</button>
+        <button class="preset-chip" type="button" data-preset="deepseek">DeepSeek</button>
+        <button class="preset-chip" type="button" data-preset="openai">OpenAI</button>
+        <button class="preset-chip" type="button" data-preset="siliconflow" data-i18n="settings.preset.siliconflow">硅基流动</button>
+      </div>
+
+      <div class="form-stack">
+        <label class="field-group">
+          <span class="field-label" data-i18n="settings.baseUrl">接口地址（Base URL）</span>
+          <input id="cfg-base-url" class="field-input" type="text" data-i18n-placeholder="settings.baseUrl.ph" />
+        </label>
+        <label class="field-group">
+          <span class="field-label" data-i18n="settings.apiKey">API Key（本地 Ollama 可留空）</span>
+          <input id="cfg-api-key" class="field-input" type="password" placeholder="sk-..." autocomplete="off" />
+        </label>
+        <label class="field-group">
+          <span class="field-label" data-i18n="settings.model">模型名称（Model）</span>
+          <input id="cfg-model" class="field-input" type="text" data-i18n-placeholder="settings.model.ph" />
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <span id="cfg-status-msg" class="cfg-status" data-i18n="settings.localNote">配置仅保存在当前浏览器本地</span>
+        <div class="modal-footer-btns">
+          <button id="btn-cancel-settings" class="soft-btn" type="button" data-i18n="common.cancel">取消</button>
+          <button id="btn-save-settings" class="primary-btn" type="button" data-i18n="settings.save">保存设置</button>
+        </div>
+      </div>
+
+      <details class="dev-details">
+        <summary data-i18n="settings.devSummary">高级：系统活动记录（仅排查问题时使用）</summary>
+        <div id="trace-list" class="trace-list"></div>
+      </details>
+    </div>
+  </div>
+
+  <script type="module" src="./pdf-app.js?v=2.1.1"></script>
+</body>
+</html>

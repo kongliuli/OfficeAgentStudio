@@ -123,7 +123,7 @@ export class AgentMotionReplayEngine {
 
   recordFrame(frame) {
     this.recordedFrames.push({
-      label: frame.label || 'AI 正在处理',
+      label: frame.label || t('replay.pointerDefault'),
       phase: frame.phase || 'executing',
       anchor: frame.anchor || '',
       cursorId: frame.cursorId || 'agent:primary',
@@ -190,6 +190,56 @@ export class AgentMotionReplayEngine {
           height: Math.max(24, sr.height),
           pointerX: sr.left - rect.left + sr.width * 0.5,
           pointerY: sr.top - rect.top + sr.height * 0.5
+        };
+      }
+      const stageSlide = this.stageEl.querySelector('.ppt-slide-stage');
+      if (stageSlide) {
+        const sr = stageSlide.getBoundingClientRect();
+        const seed = String(frame.anchor || frame.label || '0').split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+        const rx = 0.14 + ((seed % 45) / 100);
+        const ry = 0.18 + (((seed * 7) % 45) / 100);
+        const x = Math.max(8, sr.left - rect.left + sr.width * rx);
+        const y = Math.max(8, sr.top - rect.top + sr.height * ry);
+        return {
+          x,
+          y,
+          width: Math.min(220, Math.max(80, sr.width * 0.28)),
+          height: Math.min(72, Math.max(32, sr.height * 0.14)),
+          pointerX: x + 48,
+          pointerY: y + 18
+        };
+      }
+    }
+
+    // 2.5. PDF page & optional normalized bbox match
+    if (this.appKind === 'pdf') {
+      const pageMatch = /(?:page|p\.?|第)\s*(\d+)/i.exec(String(frame.anchor || ''));
+      const pageNum = pageMatch ? Number(pageMatch[1]) : (Number(frame.pageNumber) || 1);
+      const pageFrame = this.stageEl.querySelector(`.pdf-page-frame[data-page="${pageNum}"]`)
+        || this.stageEl.querySelector(`[data-page-number="${pageNum}"] .pdf-page-frame`)
+        || this.stageEl.querySelector('.pdf-page-frame');
+      if (pageFrame) {
+        const pr = pageFrame.getBoundingClientRect();
+        const b = frame.bBox || frame.bbox;
+        if (b && Number.isFinite(b.x0) && Number.isFinite(b.y0) && Number.isFinite(b.x1) && Number.isFinite(b.y1)) {
+          const x = Math.max(8, pr.left - rect.left + b.x0 * pr.width);
+          const y = Math.max(8, pr.top - rect.top + b.y0 * pr.height);
+          const bw = Math.max(36, (b.x1 - b.x0) * pr.width);
+          const bh = Math.max(20, (b.y1 - b.y0) * pr.height);
+          return { x, y, width: bw, height: bh, pointerX: x + bw * 0.5, pointerY: y + bh * 0.5 };
+        }
+        const seed = String(frame.anchor || frame.label || pageNum).split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+        const rx = 0.12 + ((seed % 38) / 100);
+        const ry = 0.16 + (((seed * 11) % 44) / 100);
+        const x = Math.max(8, pr.left - rect.left + pr.width * rx);
+        const y = Math.max(8, pr.top - rect.top + pr.height * ry);
+        return {
+          x,
+          y,
+          width: Math.min(240, Math.max(96, pr.width * 0.36)),
+          height: 32,
+          pointerX: x + 64,
+          pointerY: y + 16
         };
       }
     }
@@ -304,7 +354,7 @@ export class AgentMotionReplayEngine {
     const ttlMs = Math.max(1000, Math.min(120000, Number(evt.ttlMs ?? evt.ttl_ms ?? 25000)));
     const anchor = evt.anchor || evt.range_a1 || 'A1';
     const phase = evt.phase || 'reading';
-    const agentName = evt.agentName || evt.agent_name || (cursorId === 'agent:primary' ? 'AI 助手' : cursorId);
+    const agentName = evt.agentName || evt.agent_name || (cursorId === 'agent:primary' ? t('topbar.assistant') : cursorId);
     const statusLabel = evt.statusLabel || evt.status_label || evt.label || agentName;
     const color = resolveCursorColor(cursorId, evt.color);
     const sheetName = evt.sheetName || evt.sheet_name || this.getActiveSheetName?.() || null;
@@ -668,7 +718,7 @@ export class AgentMotionReplayEngine {
 
   async playMultiCursorDemo(onSyncServer = null) {
     const token = ++this._demoToken;
-    const sheet = this.getActiveSheetName?.() ?? '销售统计';
+    const sheet = this.getActiveSheetName?.() ?? (this.appKind === 'excel' ? 'Sheet1' : null);
     const script = this.buildMultiCursorDemoFrames(sheet);
 
     for (const round of script) {
@@ -725,22 +775,55 @@ export class AgentMotionReplayEngine {
     }
   }
 
-  buildMultiCursorDemoFrames(sheetName = '销售统计') {
+  buildMultiCursorDemoFrames(sheetName = null) {
+    if (this.appKind === 'pdf') {
+      return [
+        [
+          { cursorId: 'agent:pdf-reader', agentName: t('cursors.demo.pdfReader'), color: '#4F46E5', anchor: 'Page 1', phase: 'reading', statusLabel: t('cursors.demo.pdfStep1a') },
+          { cursorId: 'agent:pdf-extractor', agentName: t('cursors.demo.pdfExtractor'), color: '#059669', anchor: 'Page 1', phase: 'staging', statusLabel: t('cursors.demo.pdfStep1b') },
+          { cursorId: 'agent:pdf-auditor', agentName: t('cursors.demo.pdfAuditor'), color: '#D97706', anchor: 'Page 1', phase: 'reading', statusLabel: t('cursors.demo.pdfStep1c') }
+        ],
+        [
+          { cursorId: 'agent:pdf-reader', agentName: t('cursors.demo.pdfReader'), color: '#4F46E5', anchor: 'Page 2', phase: 'reading', statusLabel: t('cursors.demo.pdfStep2a') },
+          { cursorId: 'agent:pdf-extractor', agentName: t('cursors.demo.pdfExtractor'), color: '#059669', anchor: 'Page 1', phase: 'executing', statusLabel: t('cursors.demo.pdfStep2b') },
+          { cursorId: 'agent:pdf-auditor', agentName: t('cursors.demo.pdfAuditor'), color: '#D97706', anchor: 'Page 2', phase: 'executing', statusLabel: t('cursors.demo.pdfStep2c') }
+        ]
+      ];
+    }
+    if (this.appKind === 'ppt') {
+      const shapeIds = [...this.stageEl.querySelectorAll('[data-shape-id]')].map((el) => el.getAttribute('data-shape-id')).filter(Boolean);
+      const s1 = shapeIds[0] || 's01_sh001';
+      const s2 = shapeIds[1] || shapeIds[0] || 's01_sh002';
+      const s3 = shapeIds[2] || shapeIds[0] || 's01_sh003';
+      return [
+        [
+          { cursorId: 'agent:ppt-designer', agentName: t('cursors.demo.pptDesigner'), color: '#4F46E5', anchor: s1, phase: 'reading', statusLabel: t('cursors.demo.pptStep1a') },
+          { cursorId: 'agent:ppt-writer', agentName: t('cursors.demo.pptWriter'), color: '#059669', anchor: s2, phase: 'staging', statusLabel: t('cursors.demo.pptStep1b') },
+          { cursorId: 'agent:ppt-auditor', agentName: t('cursors.demo.pptAuditor'), color: '#D97706', anchor: s3, phase: 'reading', statusLabel: t('cursors.demo.pptStep1c') }
+        ],
+        [
+          { cursorId: 'agent:ppt-designer', agentName: t('cursors.demo.pptDesigner'), color: '#4F46E5', anchor: s2, phase: 'executing', statusLabel: t('cursors.demo.pptStep2a') },
+          { cursorId: 'agent:ppt-writer', agentName: t('cursors.demo.pptWriter'), color: '#059669', anchor: s1, phase: 'executing', statusLabel: t('cursors.demo.pptStep2b') },
+          { cursorId: 'agent:ppt-auditor', agentName: t('cursors.demo.pptAuditor'), color: '#D97706', anchor: s3, phase: 'reading', statusLabel: t('cursors.demo.pptStep2c') }
+        ]
+      ];
+    }
+    const targetSheet = sheetName || 'Sheet1';
     return [
       [
-        { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName, anchor: 'A1:D3', phase: 'reading', statusLabel: t('cursors.demo.step1a') },
-        { cursorId: 'agent:modeler', agentName: t('cursors.demo.modeler'), color: '#059669', sheetName, anchor: 'A4:C4', phase: 'staging', statusLabel: t('cursors.demo.step1b') },
-        { cursorId: 'agent:auditor', agentName: t('cursors.demo.auditor'), color: '#D97706', sheetName, anchor: 'D2:D3', phase: 'reading', statusLabel: t('cursors.demo.step1c') }
+        { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName: targetSheet, anchor: 'A1:D3', phase: 'reading', statusLabel: t('cursors.demo.step1a') },
+        { cursorId: 'agent:modeler', agentName: t('cursors.demo.modeler'), color: '#059669', sheetName: targetSheet, anchor: 'A4:C4', phase: 'staging', statusLabel: t('cursors.demo.step1b') },
+        { cursorId: 'agent:auditor', agentName: t('cursors.demo.auditor'), color: '#D97706', sheetName: targetSheet, anchor: 'D2:D3', phase: 'reading', statusLabel: t('cursors.demo.step1c') }
       ],
       [
-        { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName, anchor: 'B2:C3', phase: 'reading', statusLabel: t('cursors.demo.step2a') },
-        { cursorId: 'agent:modeler', agentName: t('cursors.demo.modeler'), color: '#059669', sheetName, anchor: 'B4:D4', phase: 'executing', statusLabel: t('cursors.demo.step2b') },
-        { cursorId: 'agent:auditor', agentName: t('cursors.demo.auditor'), color: '#D97706', sheetName, anchor: 'D2:D4', phase: 'executing', statusLabel: t('cursors.demo.step2c') }
+        { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName: targetSheet, anchor: 'B2:C3', phase: 'reading', statusLabel: t('cursors.demo.step2a') },
+        { cursorId: 'agent:modeler', agentName: t('cursors.demo.modeler'), color: '#059669', sheetName: targetSheet, anchor: 'B4:D4', phase: 'executing', statusLabel: t('cursors.demo.step2b') },
+        { cursorId: 'agent:auditor', agentName: t('cursors.demo.auditor'), color: '#D97706', sheetName: targetSheet, anchor: 'D2:D4', phase: 'executing', statusLabel: t('cursors.demo.step2c') }
       ],
       [
-        { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName, anchor: 'A1:D4', phase: 'reading', statusLabel: t('cursors.demo.step3a') },
-        { cursorId: 'agent:modeler', agentName: t('cursors.demo.modeler'), color: '#059669', sheetName, anchor: 'D4', phase: 'executing', statusLabel: t('cursors.demo.step3b') },
-        { cursorId: 'agent:auditor', agentName: t('cursors.demo.auditor'), color: '#D97706', sheetName, anchor: 'A4:D4', phase: 'reading', statusLabel: t('cursors.demo.step3c') }
+        { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName: targetSheet, anchor: 'A1:D4', phase: 'reading', statusLabel: t('cursors.demo.step3a') },
+        { cursorId: 'agent:modeler', agentName: t('cursors.demo.modeler'), color: '#059669', sheetName: targetSheet, anchor: 'D4', phase: 'executing', statusLabel: t('cursors.demo.step3b') },
+        { cursorId: 'agent:auditor', agentName: t('cursors.demo.auditor'), color: '#D97706', sheetName: targetSheet, anchor: 'A4:D4', phase: 'reading', statusLabel: t('cursors.demo.step3c') }
       ]
     ];
   }
