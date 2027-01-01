@@ -1,6 +1,6 @@
 using System.Text;
 using Studio.Host.Mcp;
-using Studio.Host.Skills;
+using Studio.Core.Skills;
 using Xunit;
 
 namespace Studio.Host.Tests;

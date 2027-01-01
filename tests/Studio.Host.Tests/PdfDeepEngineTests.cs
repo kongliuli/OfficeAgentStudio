@@ -6,11 +6,15 @@ using Studio.Host.Adapters.Excel;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
-using Studio.Host.GitEngine;
+using Studio.Core.Bridge;
+using Studio.Core.GitEngine;
+using Studio.Core.Workspace;
 using Studio.Host.Mcp;
-using Studio.Host.Security;
+using Studio.Host.Mcp.Modules;
+using Studio.Core.Security;
 using Studio.Host.Workspace;
+using CoreMcpToolRegistry = Studio.Core.Mcp.McpToolRegistry;
+using StudioMcpToolExecutor = Studio.Core.Mcp.StudioMcpToolExecutor;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
@@ -266,29 +270,12 @@ public sealed class PdfDeepEngineTests : IDisposable
 
         var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(_tempRoot, "mcp-hot.db"));
         await hotEngine.InitializeAsync();
-        var coldRepo = new NativeGitColdRepository(Path.Combine(_tempRoot, "mcp-cold"));
-        var coldExporter = new ColdWorkbookExporter(Path.Combine(_tempRoot, "mcp-cold"));
         var pdfStore = new PdfDocumentStore(Path.Combine(_tempRoot, "mcp-pdf"), new PdfPigInspector(), hotEngine);
-        var wordStore = new WordDocumentStore(Path.Combine(_tempRoot, "mcp-word"), new OpenXmlWordEngine(), hotEngine, coldRepo);
-        var pptStore = new PptDocumentStore(Path.Combine(_tempRoot, "mcp-ppt"), new OpenXmlPptEngine(), hotEngine, coldRepo);
-        var catalog = new WorkspaceDocumentCatalog(
-            _tempRoot,
-            new OpenXmlUniverConverter(),
-            new WorkbookComplexityGuard(),
-            hotEngine,
-            coldRepo);
+        var registry = new CoreMcpToolRegistry([new PdfMcpToolModule(pdfStore, new CanvasRpcBridge(), new ApprovalGateService())]);
 
         var executor = new StudioMcpToolExecutor(
+            registry,
             new WorkspaceStateRegistry("ws-pdf-deep", "filing-q4-01"),
-            catalog,
-            hotEngine,
-            wordStore,
-            pdfStore,
-            pptStore,
-            coldExporter,
-            new CanvasRpcBridge(),
-            new CanvasCursorRegistry(),
-            new ApprovalGateService(),
             new HttpContextAccessor());
 
         // Redact 必须触发 SEP-2322 审批（Wave 2 接入 ExecutePdfAsync -> TryExecutePdfDeepToolAsync 后生效）

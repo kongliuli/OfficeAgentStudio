@@ -7,7 +7,7 @@ using Studio.Host.Adapters.Excel;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.GitEngine;
+using Studio.Core.GitEngine;
 using Xunit;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Content;

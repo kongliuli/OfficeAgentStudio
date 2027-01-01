@@ -2,8 +2,9 @@ using Microsoft.AspNetCore.Http;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.GitEngine;
+using Studio.Core.GitEngine;
 using Studio.Host.Mcp;
+using StudioMcpToolExecutor = Studio.Core.Mcp.StudioMcpToolExecutor;
 using Xunit;
 
 namespace Studio.Host.Tests;

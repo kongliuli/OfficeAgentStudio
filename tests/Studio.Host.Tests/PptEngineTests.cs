@@ -5,10 +5,10 @@ using Studio.Host.Adapters.Excel;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
-using Studio.Host.GitEngine;
+using Studio.Core.Bridge;
+using Studio.Core.GitEngine;
 using Studio.Host.Mcp;
-using Studio.Host.Security;
+using Studio.Core.Security;
 using Studio.Host.Workspace;
 using Xunit;
 

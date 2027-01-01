@@ -1,6 +1,6 @@
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
-using Studio.Host.Bridge;
+using Studio.Core.Bridge;
 
 namespace Studio.Host.Endpoints;
 

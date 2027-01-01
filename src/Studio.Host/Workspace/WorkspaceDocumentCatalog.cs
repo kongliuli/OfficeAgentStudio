@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Threading.Channels;
 using Studio.Host.Adapters.Excel;
-using Studio.Host.GitEngine;
-using Studio.Host.Security;
+using Studio.Core.GitEngine;
+using Studio.Core.Security;
 
 namespace Studio.Host.Workspace;
 

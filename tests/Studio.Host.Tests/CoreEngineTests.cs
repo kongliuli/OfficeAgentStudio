@@ -3,8 +3,8 @@ using System.Text.Json.Nodes;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
-using Studio.Host.GitEngine;
-using Studio.Host.Security;
+using Studio.Core.GitEngine;
+using Studio.Core.Security;
 using Xunit;
 
 namespace Studio.Host.Tests;

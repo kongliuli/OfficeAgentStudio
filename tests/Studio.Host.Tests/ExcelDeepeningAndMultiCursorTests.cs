@@ -4,11 +4,16 @@ using Studio.Host.Adapters.Excel;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
-using Studio.Host.GitEngine;
+using Studio.Core.Bridge;
+using Studio.Core.GitEngine;
+using Studio.Core.Mcp.Modules;
+using Studio.Core.Workspace;
 using Studio.Host.Mcp;
-using Studio.Host.Security;
+using Studio.Host.Mcp.Modules;
+using Studio.Core.Security;
 using Studio.Host.Workspace;
+using CoreMcpToolRegistry = Studio.Core.Mcp.McpToolRegistry;
+using StudioMcpToolExecutor = Studio.Core.Mcp.StudioMcpToolExecutor;
 using Xunit;
 
 namespace Studio.Host.Tests;
@@ -130,10 +135,6 @@ public sealed class ExcelDeepeningAndMultiCursorTests : IDisposable
         await hotEngine.InitializeAsync();
         var coldRepo = new NativeGitColdRepository(Path.Combine(_tempRoot, "cold"));
         await coldRepo.EnsureInitializedAsync();
-        var coldExporter = new ColdWorkbookExporter(Path.Combine(_tempRoot, "cold"));
-        var wordStore = new WordDocumentStore(Path.Combine(_tempRoot, "word"), new OpenXmlWordEngine(), hotEngine, coldRepo);
-        var pdfStore = new PdfDocumentStore(Path.Combine(_tempRoot, "pdf"), new PdfPigInspector(), hotEngine);
-        var pptStore = new PptDocumentStore(Path.Combine(_tempRoot, "ppt"), new OpenXmlPptEngine(), hotEngine, coldRepo);
         var catalog = new WorkspaceDocumentCatalog(
             _tempRoot,
             new OpenXmlUniverConverter(),
@@ -145,10 +146,12 @@ public sealed class ExcelDeepeningAndMultiCursorTests : IDisposable
         var gate = new ApprovalGateService();
         var state = new WorkspaceStateRegistry("ws-1", "locked-doc");
         var httpAccessor = new HttpContextAccessor();
+        var registry = new CoreMcpToolRegistry([
+            new CanvasViewportMcpToolModule(bridge, cursors),
+            new ExcelMcpToolModule(catalog, hotEngine, bridge, cursors, gate)
+        ]);
 
-        var executor = new StudioMcpToolExecutor(
-            state, catalog, hotEngine, wordStore, pdfStore, pptStore,
-            coldExporter, bridge, cursors, gate, httpAccessor);
+        var executor = new StudioMcpToolExecutor(registry, state, httpAccessor);
 
         // 1. workspace_focus_viewport clear & clear_all work without an attached browser canvas
         cursors.Upsert("ws-1", "c1", "locked-doc", "A1", null, "Sheet1", "A1", "reading", "Reading");

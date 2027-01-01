@@ -2,8 +2,8 @@ using System.Text.Json;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
-using Studio.Host.GitEngine;
-using Studio.Host.Security;
+using Studio.Core.GitEngine;
+using Studio.Core.Security;
 
 namespace Studio.Host.Adapters.Word;
 

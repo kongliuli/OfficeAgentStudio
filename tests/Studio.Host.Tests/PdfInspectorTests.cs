@@ -1,5 +1,5 @@
 using Studio.Host.Adapters.Pdf;
-using Studio.Host.GitEngine;
+using Studio.Core.GitEngine;
 using Studio.Host.Mcp;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;

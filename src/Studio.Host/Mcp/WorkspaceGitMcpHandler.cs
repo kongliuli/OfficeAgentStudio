@@ -2,9 +2,9 @@ using System.Text.Json;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
-using Studio.Host.GitEngine;
-using Studio.Host.Security;
+using Studio.Core.Bridge;
+using Studio.Core.GitEngine;
+using Studio.Core.Security;
 using Studio.Host.Workspace;
 
 namespace Studio.Host.Mcp;

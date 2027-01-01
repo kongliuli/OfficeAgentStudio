@@ -3,7 +3,7 @@ using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
 using DocumentFormat.OpenXml.Wordprocessing;
 using Studio.Host.Adapters.Word;
-using Studio.Host.GitEngine;
+using Studio.Core.GitEngine;
 using Studio.Host.Mcp;
 using Xunit;
 

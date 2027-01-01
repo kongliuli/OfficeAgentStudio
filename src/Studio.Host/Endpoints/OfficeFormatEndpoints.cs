@@ -1,7 +1,7 @@
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
+using Studio.Core.Bridge;
 using Studio.Host.Workspace;
 
 namespace Studio.Host.Endpoints;

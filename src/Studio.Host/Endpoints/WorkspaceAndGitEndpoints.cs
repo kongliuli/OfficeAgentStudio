@@ -2,11 +2,12 @@ using System.Text.Json;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Agent;
-using Studio.Host.Bridge;
-using Studio.Host.GitEngine;
+using Studio.Core.Agent;
+using Studio.Core.Bridge;
+using Studio.Core.GitEngine;
 using Studio.Host.Mcp;
-using Studio.Host.Security;
+using Studio.Core.Security;
+using Studio.Core.Workspace;
 using Studio.Host.Workspace;
 
 namespace Studio.Host.Endpoints;
@@ -396,11 +397,12 @@ public static class WorkspaceAndGitEndpoints
 
         app.MapPost("/api/workspace/active-kinds", (
             WorkspaceActiveKindsRequest req,
-            WorkspaceStateRegistry state) =>
+            Studio.Core.Workspace.WorkspaceStateRegistry state,
+            Studio.Core.Mcp.McpToolRegistry toolRegistry) =>
         {
             var wsId = string.IsNullOrWhiteSpace(req.WorkspaceId) ? state.DefaultWorkspaceId : req.WorkspaceId.Trim();
             var kinds = state.SetActiveKinds(wsId, req.DocumentKinds);
-            var activeTools = McpToolRegistry.GetToolsForKinds(kinds.Length == 0 ? null : kinds);
+            var activeTools = toolRegistry.GetToolsForKinds(kinds.Length == 0 ? null : kinds);
             return Results.Ok(new { workspaceId = wsId, documentKinds = kinds, activeToolCount = activeTools.Count });
         });
 
