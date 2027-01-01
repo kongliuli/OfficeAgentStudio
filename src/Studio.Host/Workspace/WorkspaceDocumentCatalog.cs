@@ -35,11 +35,12 @@ public sealed class WorkspaceDocumentCatalog
     private readonly string _wordDocsDir;
     private readonly string _pdfDocsDir;
     private readonly string _pptDocsDir;
-    private readonly OpenXmlUniverConverter _excelConverter;
-    private readonly WorkbookComplexityGuard _complexityGuard;
+    private readonly OpenXmlUniverConverter? _excelConverter;
+    private readonly WorkbookComplexityGuard? _complexityGuard;
     private readonly SqliteHotSnapshotEngine _hotEngine;
     private readonly NativeGitColdRepository _coldRepo;
     private readonly DocumentLockRegistry _docLocks;
+    private readonly string? _allowedKind;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly Channel<(string DocumentId, string SourcePath, string Message)> _coldCommitQueue =
         Channel.CreateUnbounded<(string, string, string)>(new UnboundedChannelOptions { SingleReader = true });
@@ -47,11 +48,12 @@ public sealed class WorkspaceDocumentCatalog
 
     public WorkspaceDocumentCatalog(
         string dataDir,
-        OpenXmlUniverConverter excelConverter,
-        WorkbookComplexityGuard complexityGuard,
+        OpenXmlUniverConverter? excelConverter,
+        WorkbookComplexityGuard? complexityGuard,
         SqliteHotSnapshotEngine hotEngine,
         NativeGitColdRepository coldRepo,
-        DocumentLockRegistry? docLocks = null)
+        DocumentLockRegistry? docLocks = null,
+        string? allowedKind = null)
     {
         _dataDir = Path.GetFullPath(dataDir);
         _catalogPath = Path.Combine(_dataDir, "catalog.json");
@@ -59,11 +61,12 @@ public sealed class WorkspaceDocumentCatalog
         _wordDocsDir = Path.Combine(_dataDir, "word-docs");
         _pdfDocsDir = Path.Combine(_dataDir, "pdf-docs");
         _pptDocsDir = Path.Combine(_dataDir, "ppt-docs");
+        _allowedKind = string.IsNullOrWhiteSpace(allowedKind) ? null : allowedKind.Trim().ToLowerInvariant();
 
-        Directory.CreateDirectory(_excelDocsDir);
-        Directory.CreateDirectory(_wordDocsDir);
-        Directory.CreateDirectory(_pdfDocsDir);
-        Directory.CreateDirectory(_pptDocsDir);
+        if (_allowedKind is null or "excel") Directory.CreateDirectory(_excelDocsDir);
+        if (_allowedKind is null or "word") Directory.CreateDirectory(_wordDocsDir);
+        if (_allowedKind is null or "pdf") Directory.CreateDirectory(_pdfDocsDir);
+        if (_allowedKind is null or "ppt") Directory.CreateDirectory(_pptDocsDir);
 
         _excelConverter = excelConverter;
         _complexityGuard = complexityGuard;
@@ -81,6 +84,7 @@ public sealed class WorkspaceDocumentCatalog
             SyncExistingFilesLocked(map);
             await SaveCatalogLockedAsync(map, ct);
             return map.Values
+                .Where(d => _allowedKind is null || string.Equals(d.Kind, _allowedKind, StringComparison.OrdinalIgnoreCase))
                 .OrderBy(d => d.Kind, StringComparer.Ordinal)
                 .ThenBy(d => d.DocumentId, StringComparer.Ordinal)
                 .ToList();
@@ -121,7 +125,9 @@ public sealed class WorkspaceDocumentCatalog
         var sourcePath = File.Exists(xlsxPath) ? xlsxPath : File.Exists(xlsmPath) ? xlsmPath : null;
         if (sourcePath is not null)
         {
-            var univerJson = _excelConverter.ImportXlsxToUniverJson(sourcePath, documentId);
+            var converter = _excelConverter
+                ?? throw new InvalidOperationException("Excel engine is not enabled in this product host.");
+            var univerJson = converter.ImportXlsxToUniverJson(sourcePath, documentId);
             await DocumentIdGuard.WriteTextAtomicallyAsync(jsonPath, univerJson, ct);
             return univerJson;
         }
@@ -173,6 +179,11 @@ public sealed class WorkspaceDocumentCatalog
             _ => throw new ArgumentException($"Unsupported file extension '{ext}'. Supported: .xlsx, .xlsm, .docx, .pdf, .pptx.")
         };
 
+        if (_allowedKind is not null && !string.Equals(kind, _allowedKind, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"This product host only supports '{_allowedKind}' documents; file extension '{ext}' is not allowed.");
+        }
+
         var documentId = string.IsNullOrWhiteSpace(requestedDocumentId)
             ? SanitizeDocumentId(Path.GetFileNameWithoutExtension(fileName))
             : SanitizeDocumentId(requestedDocumentId);
@@ -197,12 +208,16 @@ public sealed class WorkspaceDocumentCatalog
                 {
                     await WriteStreamToFileAsync(fileStream, stagingPath, ct);
 
-                    var assessment = _complexityGuard.Inspect(stagingPath);
+                    var complexityGuard = _complexityGuard
+                        ?? throw new InvalidOperationException("Excel complexity guard is not enabled in this product host.");
+                    var excelConverter = _excelConverter
+                        ?? throw new InvalidOperationException("Excel engine is not enabled in this product host.");
+                    var assessment = complexityGuard.Inspect(stagingPath);
                     complexityDecision = assessment.Decision.ToString();
                     complexityReasons = assessment.Reasons;
                     readOnlyLocked = assessment.Decision == CircuitBreakerDecision.LockReadOnly;
 
-                    univerJson = _excelConverter.ImportXlsxToUniverJson(
+                    univerJson = excelConverter.ImportXlsxToUniverJson(
                         stagingPath,
                         documentId,
                         Path.GetFileNameWithoutExtension(fileName));
@@ -425,7 +440,9 @@ public sealed class WorkspaceDocumentCatalog
             }
 
             var outputPath = DocumentIdGuard.ResolveSafePath(_excelDocsDir, $"{documentId}.xlsx");
-            _excelConverter.ExportUniverJsonToXlsx(univerJson, outputPath);
+            var converter = _excelConverter
+                ?? throw new InvalidOperationException("Excel engine is not enabled in this product host.");
+            converter.ExportUniverJsonToXlsx(univerJson, outputPath);
             await DocumentIdGuard.WriteTextAtomicallyAsync(
                 DocumentIdGuard.ResolveSafePath(_excelDocsDir, $"{documentId}.univer.json"),
                 univerJson,
@@ -471,10 +488,10 @@ public sealed class WorkspaceDocumentCatalog
 
     private void SyncExistingFilesLocked(Dictionary<string, WorkspaceDocumentEntry> map)
     {
-        RegisterFilesFromDir(map, _excelDocsDir, "excel", ["*.xlsx", "*.xlsm"]);
-        RegisterFilesFromDir(map, _wordDocsDir, "word", ["*.docx"]);
-        RegisterFilesFromDir(map, _pdfDocsDir, "pdf", ["*.pdf"]);
-        RegisterFilesFromDir(map, _pptDocsDir, "ppt", ["*.pptx"]);
+        if (_allowedKind is null or "excel") RegisterFilesFromDir(map, _excelDocsDir, "excel", ["*.xlsx", "*.xlsm"]);
+        if (_allowedKind is null or "word") RegisterFilesFromDir(map, _wordDocsDir, "word", ["*.docx"]);
+        if (_allowedKind is null or "pdf") RegisterFilesFromDir(map, _pdfDocsDir, "pdf", ["*.pdf"]);
+        if (_allowedKind is null or "ppt") RegisterFilesFromDir(map, _pptDocsDir, "ppt", ["*.pptx"]);
     }
 
     private static void RegisterFilesFromDir(

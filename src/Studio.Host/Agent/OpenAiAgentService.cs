@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using Studio.Host.GitEngine;
+using Studio.Host.Hosting;
 using Studio.Host.Mcp;
 using Studio.Host.Skills;
 
@@ -67,17 +68,20 @@ public sealed class OpenAiAgentService : IDisposable
     private readonly StudioMcpToolExecutor _toolExecutor;
     private readonly SqliteHotSnapshotEngine _hotEngine;
     private readonly SkillCatalogService? _skillCatalog;
+    private readonly ProductHostProfile? _productProfile;
     private readonly HttpClient _http;
     private readonly HttpClient _directHttp;
 
     public OpenAiAgentService(
         StudioMcpToolExecutor toolExecutor,
         SqliteHotSnapshotEngine hotEngine,
-        SkillCatalogService? skillCatalog = null)
+        SkillCatalogService? skillCatalog = null,
+        ProductHostProfile? productProfile = null)
     {
         _toolExecutor = toolExecutor;
         _hotEngine = hotEngine;
         _skillCatalog = skillCatalog;
+        _productProfile = productProfile;
         _http = CreateResilientClient(useProxy: true);
         _directHttp = CreateResilientClient(useProxy: false);
     }
@@ -149,7 +153,9 @@ public sealed class OpenAiAgentService : IDisposable
             request.DocumentId);
 
         var endpoint = BuildChatCompletionsUri(request.ModelConfig.BaseUrl);
-        var activeKinds = request.ActiveKinds is { Length: > 0 } ? request.ActiveKinds : ["excel"];
+        var activeKinds = _productProfile is not null
+            ? [_productProfile.Kind]
+            : (request.ActiveKinds is { Length: > 0 } ? request.ActiveKinds : ["excel"]);
         var mcpTools = McpToolRegistry.GetToolsForKinds(activeKinds);
         var openAiTools = ConvertMcpToolsToOpenAiTools(mcpTools);
 

@@ -8,6 +8,7 @@ using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
 using Studio.Host.Bridge;
 using Studio.Host.GitEngine;
+using Studio.Host.Hosting;
 using Studio.Host.Observability;
 using Studio.Host.Security;
 using Studio.Host.Skills;
@@ -22,41 +23,51 @@ public sealed partial class StudioMcpToolExecutor
     private readonly WorkspaceStateRegistry _state;
     private readonly WorkspaceDocumentCatalog _catalog;
     private readonly SqliteHotSnapshotEngine _hotEngine;
-    private readonly WordDocumentStore _wordStore;
-    private readonly PdfDocumentStore _pdfStore;
-    private readonly PptDocumentStore _pptStore;
+    private readonly WordDocumentStore? _wordStoreField;
+    private readonly PdfDocumentStore? _pdfStoreField;
+    private readonly PptDocumentStore? _pptStoreField;
     private readonly ColdWorkbookExporter _coldExporter;
     private readonly CanvasRpcBridge _bridge;
     private readonly CanvasCursorRegistry _cursors;
     private readonly ApprovalGateService _approvalGate;
     private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly ProductHostProfile? _productProfile;
+
+    private WordDocumentStore _wordStore => _wordStoreField
+        ?? throw new InvalidOperationException("Word engine is not enabled in this product host.");
+    private PdfDocumentStore _pdfStore => _pdfStoreField
+        ?? throw new InvalidOperationException("PDF engine is not enabled in this product host.");
+    private PptDocumentStore _pptStore => _pptStoreField
+        ?? throw new InvalidOperationException("PPT engine is not enabled in this product host.");
 
     public StudioMcpToolExecutor(
         WorkspaceStateRegistry state,
         WorkspaceDocumentCatalog catalog,
         SqliteHotSnapshotEngine hotEngine,
-        WordDocumentStore wordStore,
-        PdfDocumentStore pdfStore,
-        PptDocumentStore pptStore,
+        WordDocumentStore? wordStore,
+        PdfDocumentStore? pdfStore,
+        PptDocumentStore? pptStore,
         ColdWorkbookExporter coldExporter,
         CanvasRpcBridge bridge,
         CanvasCursorRegistry cursors,
         ApprovalGateService approvalGate,
         IHttpContextAccessor httpContextAccessor,
-        SkillCatalogService? skillCatalog = null)
+        SkillCatalogService? skillCatalog = null,
+        ProductHostProfile? productProfile = null)
     {
         _state = state;
         _catalog = catalog;
         _hotEngine = hotEngine;
-        _wordStore = wordStore;
-        _pdfStore = pdfStore;
-        _pptStore = pptStore;
+        _wordStoreField = wordStore;
+        _pdfStoreField = pdfStore;
+        _pptStoreField = pptStore;
         _coldExporter = coldExporter;
         _bridge = bridge;
         _cursors = cursors;
         _approvalGate = approvalGate;
         _httpContextAccessor = httpContextAccessor;
         _skillCatalog = skillCatalog;
+        _productProfile = productProfile;
     }
 
     public ValueTask<ListToolsResult> ListToolsAsync(
@@ -64,7 +75,7 @@ public sealed partial class StudioMcpToolExecutor
         CancellationToken ct)
     {
         var httpContext = _httpContextAccessor.HttpContext;
-        var routeSuite = ResolveRouteSuiteKind(httpContext);
+        var routeSuite = _productProfile?.Kind ?? ResolveRouteSuiteKind(httpContext);
         var activeKinds = routeSuite is not null
             ? [routeSuite]
             : _state.ResolveActiveKinds(httpContext);
@@ -112,7 +123,7 @@ public sealed partial class StudioMcpToolExecutor
         var args = argsDoc.RootElement;
 
         var httpContext = _httpContextAccessor.HttpContext;
-        var routeSuite = ResolveRouteSuiteKind(httpContext);
+        var routeSuite = _productProfile?.Kind ?? ResolveRouteSuiteKind(httpContext);
         if (routeSuite is not null && !IsToolAllowedForSuite(toolName, routeSuite))
         {
             return ErrorResult($"Tool '{toolName}' is not enabled on suite endpoint '/mcp/{routeSuite}'.");
@@ -142,6 +153,11 @@ public sealed partial class StudioMcpToolExecutor
         if (string.IsNullOrWhiteSpace(toolName))
         {
             return ErrorResult("Missing required tool name.");
+        }
+
+        if (_productProfile is not null && !IsToolAllowedForSuite(toolName, _productProfile.Kind))
+        {
+            return ErrorResult($"Tool '{toolName}' is not enabled in {_productProfile.ProductName} ('{_productProfile.McpRoute}').");
         }
 
         using var argsDoc = JsonDocument.Parse(argsObj.ToJsonString());
@@ -284,7 +300,7 @@ public sealed partial class StudioMcpToolExecutor
 
                 var receipt = await WorkspaceGitMcpHandler.ExecuteUnifiedRollbackAsync(
                     workspaceId, targetBranch, targetHead,
-                    _hotEngine, _catalog, _wordStore, _pdfStore, _pptStore, _coldExporter, _bridge, ct);
+                    _hotEngine, _catalog, _wordStoreField, _pdfStoreField, _pptStoreField, _coldExporter, _bridge, ct);
                 return OkResult(new { action, branch_id = targetBranch, head_commit_id = targetHead, receipt });
             }
 
@@ -396,7 +412,7 @@ public sealed partial class StudioMcpToolExecutor
 
                 var receipt = await WorkspaceGitMcpHandler.ExecuteUnifiedRollbackAsync(
                     workspaceId, branchId, baseCommitId,
-                    _hotEngine, _catalog, _wordStore, _pdfStore, _pptStore, _coldExporter, _bridge, ct);
+                    _hotEngine, _catalog, _wordStoreField, _pdfStoreField, _pptStoreField, _coldExporter, _bridge, ct);
                 return OkResult(new { mode = "rollback", receipt });
             }
 

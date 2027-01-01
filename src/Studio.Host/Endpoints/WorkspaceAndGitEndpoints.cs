@@ -5,6 +5,7 @@ using Studio.Host.Adapters.Word;
 using Studio.Host.Agent;
 using Studio.Host.Bridge;
 using Studio.Host.GitEngine;
+using Studio.Host.Hosting;
 using Studio.Host.Mcp;
 using Studio.Host.Security;
 using Studio.Host.Workspace;
@@ -161,9 +162,7 @@ public static class WorkspaceAndGitEndpoints
             RollbackRequest req,
             SqliteHotSnapshotEngine hotEngine,
             WorkspaceDocumentCatalog catalog,
-            WordDocumentStore wordStore,
-            PdfDocumentStore pdfStore,
-            PptDocumentStore pptStore,
+            IServiceProvider services,
             ColdWorkbookExporter coldExporter,
             CanvasRpcBridge bridge,
             CancellationToken ct) =>
@@ -176,9 +175,9 @@ public static class WorkspaceAndGitEndpoints
                     req.TargetCommitId,
                     hotEngine,
                     catalog,
-                    wordStore,
-                    pdfStore,
-                    pptStore,
+                    services.GetService<WordDocumentStore>(),
+                    services.GetService<PdfDocumentStore>(),
+                    services.GetService<PptDocumentStore>(),
                     coldExporter,
                     bridge,
                     ct);
@@ -188,6 +187,10 @@ public static class WorkspaceAndGitEndpoints
             catch (KeyNotFoundException ex)
             {
                 return Results.NotFound(new { error = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
             }
         });
 
@@ -396,10 +399,13 @@ public static class WorkspaceAndGitEndpoints
 
         app.MapPost("/api/workspace/active-kinds", (
             WorkspaceActiveKindsRequest req,
-            WorkspaceStateRegistry state) =>
+            WorkspaceStateRegistry state,
+            IServiceProvider services) =>
         {
+            var productProfile = services.GetService<ProductHostProfile>();
             var wsId = string.IsNullOrWhiteSpace(req.WorkspaceId) ? state.DefaultWorkspaceId : req.WorkspaceId.Trim();
-            var kinds = state.SetActiveKinds(wsId, req.DocumentKinds);
+            var requestedKinds = productProfile is not null ? new[] { productProfile.Kind } : req.DocumentKinds;
+            var kinds = state.SetActiveKinds(wsId, requestedKinds);
             var activeTools = McpToolRegistry.GetToolsForKinds(kinds.Length == 0 ? null : kinds);
             return Results.Ok(new { workspaceId = wsId, documentKinds = kinds, activeToolCount = activeTools.Count });
         });

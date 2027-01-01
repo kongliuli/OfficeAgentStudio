@@ -20,7 +20,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Skills\builtin\**\*" LinkBase="skills\builtin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Remove="Skills\builtin\**\*" />
+    <Content Include="Skills\builtin\**\*" Link="skills\builtin\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

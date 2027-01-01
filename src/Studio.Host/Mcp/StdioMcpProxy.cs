@@ -17,10 +17,16 @@ public sealed class StdioMcpProxy : IDisposable
     private readonly SemaphoreSlim _concurrencyGate = new(16, 16);
     private volatile string? _sessionId;
 
-    public StdioMcpProxy(string baseUrl, TextWriter? stderr = null)
+    public StdioMcpProxy(string baseUrl, TextWriter? stderr = null, string mcpPath = "/mcp")
     {
         var normalized = baseUrl.TrimEnd('/');
-        _mcpEndpoint = new Uri($"{normalized}/mcp");
+        var normalizedPath = string.IsNullOrWhiteSpace(mcpPath)
+            ? "/mcp"
+            : (mcpPath.StartsWith('/') ? mcpPath : $"/{mcpPath}");
+        var targetUrl = normalized.EndsWith(normalizedPath, StringComparison.OrdinalIgnoreCase)
+            ? normalized
+            : $"{normalized}{normalizedPath}";
+        _mcpEndpoint = new Uri(targetUrl);
         _stderr = stderr ?? Console.Error;
         _http = new HttpClient
         {

@@ -13,14 +13,16 @@ public static class StudioTelemetry
 
     public static IServiceCollection AddStudioTelemetry(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        string? serviceName = null)
     {
+        var resolvedServiceName = string.IsNullOrWhiteSpace(serviceName) ? ServiceName : serviceName;
         var otlpEndpoint = configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]
             ?? Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT");
 
         services.AddOpenTelemetry()
             .ConfigureResource(resource => resource.AddService(
-                serviceName: ServiceName,
+                serviceName: resolvedServiceName,
                 serviceVersion: ServiceVersion))
             .WithTracing(tracing =>
             {

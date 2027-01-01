@@ -16,6 +16,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Studio.Host\Studio.Host.csproj" />
+    <ProjectReference Include="..\..\src\Products\ExcelAgent\ExcelAgent.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Products\WordAgent\WordAgent.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Products\PdfAgent\PdfAgent.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Products\PptAgent\PptAgent.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

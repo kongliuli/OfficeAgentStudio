@@ -29,9 +29,9 @@ public static class WorkspaceGitMcpHandler
         string targetCommitId,
         SqliteHotSnapshotEngine hotEngine,
         WorkspaceDocumentCatalog catalog,
-        WordDocumentStore wordStore,
-        PdfDocumentStore pdfStore,
-        PptDocumentStore pptStore,
+        WordDocumentStore? wordStore,
+        PdfDocumentStore? pdfStore,
+        PptDocumentStore? pptStore,
         ColdWorkbookExporter coldExporter,
         CanvasRpcBridge bridge,
         CancellationToken ct)
@@ -45,6 +45,10 @@ public static class WorkspaceGitMcpHandler
 
         if (kind == "word")
         {
+            if (wordStore is null)
+            {
+                throw new InvalidOperationException("Word engine is not enabled in this product host.");
+            }
             var coldHash = ExtractColdCommitHash(meta.ToolTraceJson);
             WordProjectionResult projection;
             if (!string.IsNullOrWhiteSpace(coldHash))
@@ -78,6 +82,10 @@ public static class WorkspaceGitMcpHandler
 
         if (kind == "ppt")
         {
+            if (pptStore is null)
+            {
+                throw new InvalidOperationException("PPT engine is not enabled in this product host.");
+            }
             var coldHash = ExtractColdCommitHash(meta.ToolTraceJson);
             PptDeckProjection projection;
             if (!string.IsNullOrWhiteSpace(coldHash))
@@ -111,6 +119,10 @@ public static class WorkspaceGitMcpHandler
 
         if (kind == "pdf")
         {
+            if (pdfStore is null)
+            {
+                throw new InvalidOperationException("PDF engine is not enabled in this product host.");
+            }
             var overlay = await pdfStore.RestoreOverlayFromJsonAsync(meta.DocumentId, reconstructed.SnapshotJson, ct);
             var restored = await hotEngine.RollbackBranchAsync(workspaceId, branchId, targetCommitId, ct);
             var pushed = await bridge.TryPushEventAsync(
