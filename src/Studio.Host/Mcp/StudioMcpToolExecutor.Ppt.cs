@@ -28,7 +28,7 @@ public sealed partial class StudioMcpToolExecutor
                     Subtitle: GetNullableString(args, "subtitle"),
                     NotesText: GetNullableString(args, "notes_text"),
                     Author: GetOptionalString(args, "author", "agent:mcp"));
-                var (result, track) = await _pptStore.CreateSlideFromLayoutAndTrackAsync(
+                var (result, track) = await RequirePptStore().CreateSlideFromLayoutAndTrackAsync(
                     workspaceId, branchId, documentId, req, GetNullableString(args, "commit_message"), ct);
 
                 await _bridge.TryPushEventAsync(
@@ -90,7 +90,7 @@ public sealed partial class StudioMcpToolExecutor
                     Align: GetNullableString(args, "align"),
                     Author: GetOptionalString(args, "author", "agent:mcp"));
 
-                var (result, track) = await _pptStore.ManageShapesAndTrackAsync(
+                var (result, track) = await RequirePptStore().ManageShapesAndTrackAsync(
                     workspaceId, branchId, documentId, req, GetNullableString(args, "commit_message"), ct);
 
                 await _bridge.TryPushEventAsync(
@@ -122,7 +122,7 @@ public sealed partial class StudioMcpToolExecutor
                     PreserveAspectRatio: GetOptionalBool(args, "preserve_aspect_ratio") ?? true,
                     Author: GetOptionalString(args, "author", "agent:mcp"));
 
-                var (result, track) = await _pptStore.ManageMediaAndTrackAsync(
+                var (result, track) = await RequirePptStore().ManageMediaAndTrackAsync(
                     workspaceId, branchId, documentId, req, GetNullableString(args, "commit_message"), ct);
 
                 await _bridge.TryPushEventAsync(
@@ -163,7 +163,7 @@ public sealed partial class StudioMcpToolExecutor
                     Series: ParseChartSeries(args, "series"),
                     Author: GetOptionalString(args, "author", "agent:mcp"));
 
-                var (result, track) = await _pptStore.ManageTableOrChartAndTrackAsync(
+                var (result, track) = await RequirePptStore().ManageTableOrChartAndTrackAsync(
                     workspaceId, branchId, documentId, req, GetNullableString(args, "commit_message"), ct);
 
                 if (track is not null)

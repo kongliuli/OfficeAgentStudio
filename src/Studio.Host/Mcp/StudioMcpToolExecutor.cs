@@ -9,6 +9,7 @@ using Studio.Host.Adapters.Word;
 using Studio.Host.Bridge;
 using Studio.Host.GitEngine;
 using Studio.Host.Observability;
+using Studio.Host.Products;
 using Studio.Host.Security;
 using Studio.Host.Skills;
 using Studio.Host.Workspace;
@@ -22,28 +23,30 @@ public sealed partial class StudioMcpToolExecutor
     private readonly WorkspaceStateRegistry _state;
     private readonly WorkspaceDocumentCatalog _catalog;
     private readonly SqliteHotSnapshotEngine _hotEngine;
-    private readonly WordDocumentStore _wordStore;
-    private readonly PdfDocumentStore _pdfStore;
-    private readonly PptDocumentStore _pptStore;
+    private readonly WordDocumentStore? _wordStore;
+    private readonly PdfDocumentStore? _pdfStore;
+    private readonly PptDocumentStore? _pptStore;
     private readonly ColdWorkbookExporter _coldExporter;
     private readonly CanvasRpcBridge _bridge;
     private readonly CanvasCursorRegistry _cursors;
     private readonly ApprovalGateService _approvalGate;
     private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly ProductHostScope? _productScope;
 
     public StudioMcpToolExecutor(
         WorkspaceStateRegistry state,
         WorkspaceDocumentCatalog catalog,
         SqliteHotSnapshotEngine hotEngine,
-        WordDocumentStore wordStore,
-        PdfDocumentStore pdfStore,
-        PptDocumentStore pptStore,
+        WordDocumentStore? wordStore,
+        PdfDocumentStore? pdfStore,
+        PptDocumentStore? pptStore,
         ColdWorkbookExporter coldExporter,
         CanvasRpcBridge bridge,
         CanvasCursorRegistry cursors,
         ApprovalGateService approvalGate,
         IHttpContextAccessor httpContextAccessor,
-        SkillCatalogService? skillCatalog = null)
+        SkillCatalogService? skillCatalog = null,
+        ProductHostScope? productScope = null)
     {
         _state = state;
         _catalog = catalog;
@@ -57,14 +60,24 @@ public sealed partial class StudioMcpToolExecutor
         _approvalGate = approvalGate;
         _httpContextAccessor = httpContextAccessor;
         _skillCatalog = skillCatalog;
+        _productScope = productScope;
     }
+
+    private WordDocumentStore RequireWordStore() =>
+        _wordStore ?? throw new InvalidOperationException("WordDocumentStore is not configured on this host.");
+
+    private PdfDocumentStore RequirePdfStore() =>
+        _pdfStore ?? throw new InvalidOperationException("PdfDocumentStore is not configured on this host.");
+
+    private PptDocumentStore RequirePptStore() =>
+        _pptStore ?? throw new InvalidOperationException("PptDocumentStore is not configured on this host.");
 
     public ValueTask<ListToolsResult> ListToolsAsync(
         RequestContext<ListToolsRequestParams> context,
         CancellationToken ct)
     {
         var httpContext = _httpContextAccessor.HttpContext;
-        var routeSuite = ResolveRouteSuiteKind(httpContext);
+        var routeSuite = _productScope?.Kind ?? ResolveRouteSuiteKind(httpContext);
         var activeKinds = routeSuite is not null
             ? [routeSuite]
             : _state.ResolveActiveKinds(httpContext);
@@ -112,7 +125,7 @@ public sealed partial class StudioMcpToolExecutor
         var args = argsDoc.RootElement;
 
         var httpContext = _httpContextAccessor.HttpContext;
-        var routeSuite = ResolveRouteSuiteKind(httpContext);
+        var routeSuite = _productScope?.Kind ?? ResolveRouteSuiteKind(httpContext);
         if (routeSuite is not null && !IsToolAllowedForSuite(toolName, routeSuite))
         {
             return ErrorResult($"Tool '{toolName}' is not enabled on suite endpoint '/mcp/{routeSuite}'.");
@@ -142,6 +155,11 @@ public sealed partial class StudioMcpToolExecutor
         if (string.IsNullOrWhiteSpace(toolName))
         {
             return ErrorResult("Missing required tool name.");
+        }
+
+        if (_productScope is not null && !IsToolAllowedForSuite(toolName, _productScope.Kind))
+        {
+            return ErrorResult($"Tool '{toolName}' is not enabled on product host '{_productScope.Kind}'.");
         }
 
         using var argsDoc = JsonDocument.Parse(argsObj.ToJsonString());
@@ -295,7 +313,7 @@ public sealed partial class StudioMcpToolExecutor
                 string? coldCommitHash = null;
                 if (docEntry?.Kind == "word")
                 {
-                    var track = await _wordStore.CheckpointAndTrackAsync(workspaceId, branchId, documentId, "agent:mcp", message, ct);
+                    var track = await RequireWordStore().CheckpointAndTrackAsync(workspaceId, branchId, documentId, "agent:mcp", message, ct);
                     return OkResult(new
                     {
                         action,
@@ -306,7 +324,7 @@ public sealed partial class StudioMcpToolExecutor
                 }
                 else if (docEntry?.Kind == "ppt")
                 {
-                    var track = await _pptStore.CheckpointAndTrackAsync(workspaceId, branchId, documentId, "agent:mcp", message, ct);
+                    var track = await RequirePptStore().CheckpointAndTrackAsync(workspaceId, branchId, documentId, "agent:mcp", message, ct);
                     return OkResult(new
                     {
                         action,
@@ -317,7 +335,7 @@ public sealed partial class StudioMcpToolExecutor
                 }
                 else if (docEntry?.Kind == "pdf")
                 {
-                    snapshotJson = JsonSerializer.Serialize(await _pdfStore.GetOverlayStateAsync(documentId, ct), JsonOptions);
+                    snapshotJson = JsonSerializer.Serialize(await RequirePdfStore().GetOverlayStateAsync(documentId, ct), JsonOptions);
                 }
                 else
                 {
@@ -421,10 +439,11 @@ public sealed partial class StudioMcpToolExecutor
             return deepResult;
         }
 
+        var wordStore = RequireWordStore();
         object structured = toolName switch
         {
-            "word_inspect_outline" => await _wordStore.InspectOutlineAsync(documentId, ct),
-            "word_read_blocks" => await _wordStore.ReadBlocksAsync(
+            "word_inspect_outline" => await wordStore.InspectOutlineAsync(documentId, ct),
+            "word_read_blocks" => await wordStore.ReadBlocksAsync(
                 documentId,
                 GetNullableString(args, "start_block_id"),
                 args.TryGetProperty("max_blocks", out var maxProp) && maxProp.TryGetInt32(out var maxVal) ? maxVal : 50,
@@ -454,7 +473,7 @@ public sealed partial class StudioMcpToolExecutor
         var author = GetOptionalString(args, "author", "agent:mcp");
         var commitMessage = GetNullableString(args, "commit_message");
 
-        var (result, track) = await _wordStore.SearchAndReplaceAndTrackAsync(
+        var (result, track) = await RequireWordStore().SearchAndReplaceAndTrackAsync(
             workspaceId, branchId, documentId, query, replaceWith, caseSensitive, dryRun, author, commitMessage, ct);
 
         if (track is not null)
@@ -505,7 +524,7 @@ public sealed partial class StudioMcpToolExecutor
                 .ToList();
         }
 
-        var (result, track) = await _wordStore.InsertStructureAndTrackAsync(
+        var (result, track) = await RequireWordStore().InsertStructureAndTrackAsync(
             workspaceId,
             branchId,
             documentId,
@@ -538,7 +557,7 @@ public sealed partial class StudioMcpToolExecutor
         var author = GetOptionalString(args, "author", "agent:mcp");
         var commitMessage = GetNullableString(args, "commit_message");
 
-        var (edit, track) = await _wordStore.ProposeEditAndTrackAsync(
+        var (edit, track) = await RequireWordStore().ProposeEditAndTrackAsync(
             workspaceId,
             branchId,
             documentId,
@@ -575,7 +594,7 @@ public sealed partial class StudioMcpToolExecutor
         var initials = GetNullableString(args, "initials");
         var commitMessage = GetNullableString(args, "commit_message");
 
-        var (comment, track) = await _wordStore.AddCommentAndTrackAsync(
+        var (comment, track) = await RequireWordStore().AddCommentAndTrackAsync(
             workspaceId,
             branchId,
             documentId,
@@ -618,7 +637,7 @@ public sealed partial class StudioMcpToolExecutor
                 .ToList();
         }
 
-        var (resolved, track) = await _wordStore.ResolveRevisionsAndTrackAsync(
+        var (resolved, track) = await RequireWordStore().ResolveRevisionsAndTrackAsync(
             workspaceId,
             branchId,
             documentId,
@@ -657,7 +676,7 @@ public sealed partial class StudioMcpToolExecutor
 
         object structured = toolName switch
         {
-            "pdf_inspect_structure" => await _pdfStore.InspectStructureAsync(documentId, ct),
+            "pdf_inspect_structure" => await RequirePdfStore().InspectStructureAsync(documentId, ct),
             "pdf_read_pages" => await ExecutePdfReadPagesAsync(workspaceId, documentId, args, ct),
             "pdf_annotate_and_highlight" => await ExecutePdfAnnotateAsync(workspaceId, branchId, documentId, args, ct),
             "pdf_fill_form_or_organize" => await ExecutePdfOrganizeAsync(workspaceId, branchId, documentId, args, ct),
@@ -675,14 +694,14 @@ public sealed partial class StudioMcpToolExecutor
         var useRegex = args.TryGetProperty("use_regex", out var rx) && rx.ValueKind == JsonValueKind.True;
         var caseSensitive = args.TryGetProperty("case_sensitive", out var cs) && cs.ValueKind == JsonValueKind.True;
         var maxResults = args.TryGetProperty("max_results", out var mr) && mr.TryGetInt32(out var mv) ? mv : 30;
-        return _pdfStore.SearchTextAsync(documentId, query, useRegex, caseSensitive, maxResults, ct);
+        return RequirePdfStore().SearchTextAsync(documentId, query, useRegex, caseSensitive, maxResults, ct);
     }
 
     private Task<PdfExtractTablesResult> ExecutePdfExtractTablesAsync(string documentId, JsonElement args, CancellationToken ct)
     {
         var startPage = args.TryGetProperty("start_page", out var sp) && sp.TryGetInt32(out var sv) ? sv : 1;
         int? endPage = args.TryGetProperty("end_page", out var ep) && ep.TryGetInt32(out var ev) ? ev : null;
-        return _pdfStore.ExtractTablesAsync(documentId, startPage, endPage, ct);
+        return RequirePdfStore().ExtractTablesAsync(documentId, startPage, endPage, ct);
     }
 
     private async Task<object> ExecutePdfReadPagesAsync(
@@ -695,7 +714,7 @@ public sealed partial class StudioMcpToolExecutor
         int? endPage = args.TryGetProperty("end_page", out var ep) && ep.TryGetInt32(out var epVal) ? epVal : null;
         var stripHidden = !args.TryGetProperty("strip_hidden_text", out var sh) || sh.ValueKind != JsonValueKind.False;
 
-        var result = await _pdfStore.ReadPagesAsync(documentId, startPage, endPage, stripHidden, ct);
+        var result = await RequirePdfStore().ReadPagesAsync(documentId, startPage, endPage, stripHidden, ct);
 
         if (result.Pages.Count > 0)
         {
@@ -746,7 +765,7 @@ public sealed partial class StudioMcpToolExecutor
         var author = GetOptionalString(args, "author", "agent:mcp");
         var commitMessage = GetNullableString(args, "commit_message");
 
-        var (highlight, track) = await _pdfStore.AddHighlightOrAnnotationAsync(
+        var (highlight, track) = await RequirePdfStore().AddHighlightOrAnnotationAsync(
             workspaceId,
             branchId,
             documentId,
@@ -801,7 +820,7 @@ public sealed partial class StudioMcpToolExecutor
                 .ToList();
         }
 
-        var track = await _pdfStore.FillFormOrOrganizeAsync(
+        var track = await RequirePdfStore().FillFormOrOrganizeAsync(
             workspaceId,
             branchId,
             documentId,
@@ -860,13 +879,14 @@ public sealed partial class StudioMcpToolExecutor
             }
         }
 
+        var pptStore = RequirePptStore();
         object structured = toolName switch
         {
-            "ppt_inspect_deck" => await _pptStore.InspectDeckAsync(documentId, ct),
+            "ppt_inspect_deck" => await pptStore.InspectDeckAsync(documentId, ct),
             "ppt_read_slide" => await ExecutePptReadSlideAsync(workspaceId, documentId, args, ct),
             "ppt_edit_slide_content" => await ExecutePptEditSlideAsync(workspaceId, branchId, documentId, args, ct),
             "ppt_manage_slides" => await ExecutePptManageSlidesAsync(workspaceId, branchId, documentId, args, ct),
-            "ppt_audit_layout" => await _pptStore.AuditLayoutAsync(documentId, ct),
+            "ppt_audit_layout" => await pptStore.AuditLayoutAsync(documentId, ct),
             "ppt_read_slides_batch" => await ExecutePptReadSlidesBatchAsync(documentId, args, ct),
             "ppt_search_and_replace" => await ExecutePptSearchAndReplaceAsync(workspaceId, branchId, documentId, args, ct),
             _ => throw new InvalidOperationException($"Unknown PPT MCP tool '{toolName}'.")
@@ -888,7 +908,7 @@ public sealed partial class StudioMcpToolExecutor
         var startSlide = args.TryGetProperty("start_slide", out var ss) && ss.TryGetInt32(out var ssv) ? ssv : 1;
         int? endSlide = args.TryGetProperty("end_slide", out var es) && es.TryGetInt32(out var esv) ? esv : null;
         var includeNotes = !args.TryGetProperty("include_notes", out var inc) || inc.ValueKind != JsonValueKind.False;
-        return _pptStore.ReadSlidesBatchAsync(documentId, slideNumbers, startSlide, endSlide, includeNotes, ct);
+        return RequirePptStore().ReadSlidesBatchAsync(documentId, slideNumbers, startSlide, endSlide, includeNotes, ct);
     }
 
     private async Task<object> ExecutePptSearchAndReplaceAsync(
@@ -905,7 +925,7 @@ public sealed partial class StudioMcpToolExecutor
         var author = GetOptionalString(args, "author", "agent:mcp");
         var commitMessage = GetNullableString(args, "commit_message");
 
-        var (result, track) = await _pptStore.SearchAndReplaceAndTrackAsync(
+        var (result, track) = await RequirePptStore().SearchAndReplaceAndTrackAsync(
             workspaceId, branchId, documentId, query, replaceWith, caseSensitive, dryRun, author, commitMessage, ct);
 
         if (track is not null)
@@ -929,7 +949,7 @@ public sealed partial class StudioMcpToolExecutor
         CancellationToken ct)
     {
         var slideNum = args.TryGetProperty("slide_number", out var sp) && sp.TryGetInt32(out var sv) ? sv : 1;
-        var detail = await _pptStore.ReadSlideAsync(documentId, slideNum, ct);
+        var detail = await RequirePptStore().ReadSlideAsync(documentId, slideNum, ct);
 
         await _bridge.TryPushEventAsync(
             workspaceId,
@@ -982,7 +1002,7 @@ public sealed partial class StudioMcpToolExecutor
             Author: GetOptionalString(args, "author", "agent:mcp"));
 
         var commitMessage = GetNullableString(args, "commit_message");
-        var (edit, track) = await _pptStore.EditSlideAndTrackAsync(workspaceId, branchId, documentId, req, commitMessage, ct);
+        var (edit, track) = await RequirePptStore().EditSlideAndTrackAsync(workspaceId, branchId, documentId, req, commitMessage, ct);
 
         await _bridge.TryPushEventAsync(
             workspaceId,
@@ -1026,7 +1046,7 @@ public sealed partial class StudioMcpToolExecutor
             Author: GetOptionalString(args, "author", "agent:mcp"));
 
         var commitMessage = GetNullableString(args, "commit_message");
-        var (result, track) = await _pptStore.ManageSlidesAndTrackAsync(workspaceId, branchId, documentId, req, commitMessage, ct);
+        var (result, track) = await RequirePptStore().ManageSlidesAndTrackAsync(workspaceId, branchId, documentId, req, commitMessage, ct);
 
         await _bridge.TryPushEventAsync(
             workspaceId,

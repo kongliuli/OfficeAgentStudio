@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>ExcelAgent</RootNamespace>
+    <AssemblyName>ExcelAgent</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Studio.Host\Studio.Host.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProductSkillContent Include="..\..\Studio.Host\Skills\builtin\excel-sheet-organizer\**\*"
+                         Link="skills/builtin/excel-sheet-organizer/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <Import Project="..\ProductHost.targets" />
+
+</Project>

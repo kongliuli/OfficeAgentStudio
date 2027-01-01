@@ -19,7 +19,7 @@ public sealed partial class StudioMcpToolExecutor
 
         if (toolName == "skill_list")
         {
-            var appKind = GetNullableString(args, "app_kind");
+            var appKind = _productScope?.Kind ?? GetNullableString(args, "app_kind");
             var includeDisabled = args.TryGetProperty("include_disabled", out var incProp) &&
                                   incProp.ValueKind == JsonValueKind.True;
             var activeKinds = string.IsNullOrWhiteSpace(appKind) ? null : new[] { appKind };

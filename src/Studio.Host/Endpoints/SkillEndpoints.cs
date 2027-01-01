@@ -1,3 +1,4 @@
+using Studio.Host.Products;
 using Studio.Host.Skills;
 
 namespace Studio.Host.Endpoints;
@@ -9,9 +10,12 @@ public static class SkillEndpoints
         app.MapGet("/api/skills", (
             string? appKind,
             bool? includeDisabled,
-            SkillCatalogService skillCatalog) =>
+            SkillCatalogService skillCatalog,
+            IServiceProvider serviceProvider) =>
         {
-            var activeKinds = string.IsNullOrWhiteSpace(appKind) ? null : new[] { appKind };
+            var productScope = serviceProvider.GetService<ProductHostScope>();
+            var resolvedKind = productScope?.Kind ?? appKind;
+            var activeKinds = string.IsNullOrWhiteSpace(resolvedKind) ? null : new[] { resolvedKind };
             var skills = skillCatalog.ListSkills(activeKinds, includeDisabled ?? true);
             return Results.Ok(new { count = skills.Count, skills });
         });

@@ -38,10 +38,21 @@ Open `http://127.0.0.1:5180/`. Query parameters select a viewer, for example `/?
 
 The stdio bridge can be started with `Studio.Host.exe --stdio --endpoint http://127.0.0.1:5180`. Keep the endpoint local when handling private documents.
 
+## Independent product hosts
+
+In addition to the all-in-one `Studio.Host`, the solution provides 4 strictly isolated .NET 10 backend executables that can run concurrently and publish independently (each registers only its own engine/store, HTTP routes, builtin skills, and `/mcp/{kind}` endpoint):
+
+- `ExcelAgent` (`src/Products/ExcelAgent`, default `http://127.0.0.1:5181`, `/mcp/excel`, `.officegit-excel`, `scripts/publish-excel.ps1`)
+- `WordAgent` (`src/Products/WordAgent`, default `http://127.0.0.1:5182`, `/mcp/word`, `.officegit-word`, `WordDeepEngine`, `scripts/publish-word.ps1`)
+- `PdfAgent` (`src/Products/PdfAgent`, default `http://127.0.0.1:5183`, `/mcp/pdf`, `.officegit-pdf`, `scripts/publish-pdf.ps1`)
+- `PptAgent` (`src/Products/PptAgent`, default `http://127.0.0.1:5184`, `/mcp/ppt`, `.officegit-ppt`, `scripts/publish-ppt.ps1`)
+
+Each product executable also supports `--stdio` (automatically targeting its own `/mcp/{kind}` endpoint, e.g. `WordAgent --stdio --endpoint http://127.0.0.1:5182`).
+
 ## Verification
 
 ```powershell
-dotnet test OfficeAgentStudio.sln --nologo   # 66 xUnit tests
+dotnet test OfficeAgentStudio.sln --nologo   # 71 xUnit tests
 node scripts/test-excel-bridge-unit.mjs
 node scripts/test-stdio.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-local.ps1

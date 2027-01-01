@@ -19,13 +19,13 @@ public sealed partial class StudioMcpToolExecutor
         {
             case "pdf_export_baked":
             {
-                var baked = await _pdfStore.ExportBakedAsync(documentId, ct);
+                var baked = await RequirePdfStore().ExportBakedAsync(documentId, ct);
                 return OkResult(baked);
             }
 
             case "pdf_inspect_forms":
             {
-                var forms = await _pdfStore.InspectFormsAsync(documentId, ct);
+                var forms = await RequirePdfStore().InspectFormsAsync(documentId, ct);
                 return OkResult(forms);
             }
 
@@ -109,11 +109,11 @@ public sealed partial class StudioMcpToolExecutor
                     Author: GetOptionalString(args, "author", "agent:mcp"));
 
                 var commitMessage = GetNullableString(args, "commit_message");
-                var managed = await _pdfStore.ManagePagesAsync(workspaceId, branchId, documentId, req, commitMessage, ct);
+                var managed = await RequirePdfStore().ManagePagesAsync(workspaceId, branchId, documentId, req, commitMessage, ct);
 
                 if (action != "split")
                 {
-                    var nextOverlay = await _pdfStore.GetOverlayStateAsync(managed.DocumentId, ct);
+                    var nextOverlay = await RequirePdfStore().GetOverlayStateAsync(managed.DocumentId, ct);
                     await _bridge.TryPushEventAsync(
                         workspaceId,
                         "pdf_render_overlay",

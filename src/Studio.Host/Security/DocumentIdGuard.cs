@@ -69,8 +69,9 @@ public static partial class DocumentIdGuard
 
     public static string ResolveSafePath(string rootDir, string fileName)
     {
+        var normalizedFileName = (fileName ?? string.Empty).Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
         var fullRoot = Path.GetFullPath(rootDir);
-        var fullPath = Path.GetFullPath(Path.Combine(fullRoot, fileName));
+        var fullPath = Path.GetFullPath(Path.Combine(fullRoot, normalizedFileName));
         var rootWithSep = fullRoot.EndsWith(Path.DirectorySeparatorChar)
             ? fullRoot
             : fullRoot + Path.DirectorySeparatorChar;

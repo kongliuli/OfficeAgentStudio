@@ -17,15 +17,44 @@ public sealed class StdioMcpProxy : IDisposable
     private readonly SemaphoreSlim _concurrencyGate = new(16, 16);
     private volatile string? _sessionId;
 
-    public StdioMcpProxy(string baseUrl, TextWriter? stderr = null)
+    public Uri McpEndpoint => _mcpEndpoint;
+
+    public StdioMcpProxy(string baseUrl, TextWriter? stderr = null, string defaultMcpPath = "/mcp")
     {
-        var normalized = baseUrl.TrimEnd('/');
-        _mcpEndpoint = new Uri($"{normalized}/mcp");
+        _mcpEndpoint = ResolveMcpEndpointUri(baseUrl, defaultMcpPath);
         _stderr = stderr ?? Console.Error;
         _http = new HttpClient
         {
             Timeout = TimeSpan.FromSeconds(30)
         };
+    }
+
+    public static Uri ResolveMcpEndpointUri(string baseUrl, string defaultMcpPath = "/mcp")
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            throw new ArgumentException("Base URL must not be empty.", nameof(baseUrl));
+        }
+
+        var normalized = baseUrl.Trim().TrimEnd('/');
+        var uri = new Uri(normalized, UriKind.Absolute);
+        var path = uri.AbsolutePath.TrimEnd('/');
+
+        if (path.Equals("/mcp", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/mcp/", StringComparison.OrdinalIgnoreCase))
+        {
+            return uri;
+        }
+
+        var normalizedMcpPath = string.IsNullOrWhiteSpace(defaultMcpPath)
+            ? "/mcp"
+            : defaultMcpPath.Trim();
+        if (!normalizedMcpPath.StartsWith('/'))
+        {
+            normalizedMcpPath = "/" + normalizedMcpPath;
+        }
+
+        return new Uri($"{normalized}{normalizedMcpPath}", UriKind.Absolute);
     }
 
     public async Task RunAsync(Stream stdin, Stream stdout, CancellationToken ct)

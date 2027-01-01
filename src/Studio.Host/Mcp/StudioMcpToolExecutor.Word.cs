@@ -40,7 +40,7 @@ public sealed partial class StudioMcpToolExecutor
                     LineSpacing: GetOptionalDouble(args, "line_spacing"),
                     Author: GetOptionalString(args, "author", "agent:mcp"));
 
-                var (result, track) = await _wordStore.FormatBlocksAndTrackAsync(
+                var (result, track) = await RequireWordStore().FormatBlocksAndTrackAsync(
                     workspaceId, branchId, documentId, req, GetNullableString(args, "commit_message"), ct);
 
                 await _bridge.TryPushEventAsync(workspaceId, "word_render_projection", new { documentId, projection = track.Projection }, ct);
@@ -92,7 +92,7 @@ public sealed partial class StudioMcpToolExecutor
                     ColumnWidthsIn: ParseDoubleArray(args, "column_widths_in"),
                     Author: GetOptionalString(args, "author", "agent:mcp"));
 
-                var (result, track) = await _wordStore.ManageTableAndTrackAsync(
+                var (result, track) = await RequireWordStore().ManageTableAndTrackAsync(
                     workspaceId, branchId, documentId, req, GetNullableString(args, "commit_message"), ct);
 
                 if (track is not null)
@@ -152,7 +152,7 @@ public sealed partial class StudioMcpToolExecutor
                     ReplyText: GetNullableString(args, "reply_text"),
                     Author: GetOptionalString(args, "author", "agent:mcp"));
 
-                var (result, track) = await _wordStore.ManageSectionsAndTrackAsync(
+                var (result, track) = await RequireWordStore().ManageSectionsAndTrackAsync(
                     workspaceId, branchId, documentId, req, GetNullableString(args, "commit_message"), ct);
 
                 if (track is not null)
@@ -181,7 +181,7 @@ public sealed partial class StudioMcpToolExecutor
                     Caption: GetNullableString(args, "caption"),
                     Author: GetOptionalString(args, "author", "agent:mcp"));
 
-                var (result, track) = await _wordStore.InsertMediaAndTrackAsync(
+                var (result, track) = await RequireWordStore().InsertMediaAndTrackAsync(
                     workspaceId, branchId, documentId, req, GetNullableString(args, "commit_message"), ct);
 
                 await _bridge.TryPushEventAsync(workspaceId, "word_render_projection", new { documentId, projection = track.Projection }, ct);
