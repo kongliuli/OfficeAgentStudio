@@ -190,20 +190,27 @@ function renderRichParagraphsHtml(shape, slideWidthPt) {
 }
 
 export class PptDeckViewer {
-  constructor({ container, workspaceId, branchId, documentId, onTrace, onMutated }) {
+  constructor({ container, workspaceId, branchId, documentId, onTrace, onMutated, onToast, onDeckUpdated }) {
     this.container = container;
     this.workspaceId = workspaceId;
     this.branchId = branchId;
     this.documentId = documentId;
     this.onTrace = onTrace ?? (() => {});
     this.onMutated = onMutated ?? (() => {});
+    this.onToast = onToast ?? (() => {});
+    this.onDeckUpdated = onDeckUpdated ?? (() => {});
 
     this.projection = null;
     this.activeSlideNumber = 1;
     this.selectedShapeId = null;
     this.focusedShapeId = null;
     this.showAuditOverlay = false;
-    this._dragState = null;
+    this.masterBarOpen = false;
+    this.notesHeightPx = 112;
+    this.notesCollapsed = false;
+    this._draggedSlideNum = null;
+    this._presentOverlay = null;
+    this._presentKeyHandler = null;
   }
 
   setDocument(documentId) {
@@ -212,6 +219,7 @@ export class PptDeckViewer {
       this.projection = null;
       this.activeSlideNumber = 1;
       this.selectedShapeId = null;
+      this.focusedShapeId = null;
     }
   }
 
@@ -242,81 +250,210 @@ export class PptDeckViewer {
     }
     if (slideNumber) this.activeSlideNumber = slideNumber;
     this.focusedShapeId = shapeId ?? null;
+    if (shapeId) this.selectedShapeId = shapeId;
     if (!this.projection) {
-      this.load();
+      void this.load();
     } else {
       this.render(this.projection);
     }
   }
 
-  render(projection) {
-    this.projection = projection;
-    const slides = projection?.slides ?? [];
-    if (slides.length === 0) {
-      this.container.innerHTML = `<div class="pdf-loading">${escapeHtml(t('ppt.empty'))}</div>`;
-      return;
+  computeLayoutDiagnostics() {
+    const projection = this.projection;
+    if (!projection || !Array.isArray(projection.slides)) {
+      return { score: 100, issues: [] };
     }
 
-    if (this.activeSlideNumber < 1 || this.activeSlideNumber > slides.length) {
-      this.activeSlideNumber = 1;
-    }
-    const slide = slides[this.activeSlideNumber - 1];
-    const ratio = (projection.slideWidthPt || 960) / Math.max(1, projection.slideHeightPt || 540);
-    const totalWarnings = projection.layoutWarnings?.length ?? 0;
+    const issues = [];
+    const themeColors = new Set(
+      Object.values(projection.theme?.colorScheme ?? {})
+        .map((c) => sanitizeHex6(c)?.toUpperCase())
+        .filter(Boolean)
+    );
 
-    const warnCountsByShape = new Map();
-    for (const w of (slide.layoutWarnings ?? [])) {
-      if (w.shapeId) {
-        warnCountsByShape.set(w.shapeId, (warnCountsByShape.get(w.shapeId) ?? 0) + 1);
+    // 1. Server-side layout warnings (overflow / overlap)
+    for (const w of (projection.layoutWarnings ?? [])) {
+      const code = String(w.code ?? '').toLowerCase();
+      const category = code.includes('overlap') ? 'overlap' : 'overflow';
+      issues.push({
+        id: `srv-${w.slideNumber}-${w.shapeId || 'slide'}-${issues.length}`,
+        slideNumber: w.slideNumber,
+        shapeId: w.shapeId || null,
+        category,
+        severity: w.severity || 'warn',
+        message: w.message,
+        canAutoFix: Boolean(w.shapeId) && (category === 'overflow' || category === 'overlap'),
+        fixKind: category
+      });
+    }
+
+    // 2. Client-side design hygiene checks (margin whitespace, hierarchy, alignment, color palette)
+    for (const slide of projection.slides) {
+      const shapes = slide.shapes ?? [];
+      const textShapes = shapes.filter((s) => s.kind === 'textbox' && s.text);
+
+      // Safe margin check
+      for (const sh of shapes) {
+        const b = sh.bBox ?? sh.bbox;
+        if (!b) continue;
+        if (b.x0 < 0.02 || b.y0 < 0.02 || b.x1 > 0.98 || b.y1 > 0.98) {
+          issues.push({
+            id: `margin-${slide.slideNumber}-${sh.shapeId}`,
+            slideNumber: slide.slideNumber,
+            shapeId: sh.shapeId,
+            category: 'spacing',
+            severity: 'warn',
+            message: t('ppt.audit.issue.margin', { slide: slide.slideNumber, name: sh.name || sh.shapeId }),
+            canAutoFix: true,
+            fixKind: 'margin',
+            bBox: b
+          });
+        }
+      }
+
+      // Font hierarchy check
+      if (textShapes.length >= 2) {
+        const sizes = textShapes.map((s) => Number(s.fontSizePt) || 14).sort((a, b) => b - a);
+        if (sizes[0] - sizes[sizes.length - 1] < 4) {
+          issues.push({
+            id: `hier-${slide.slideNumber}`,
+            slideNumber: slide.slideNumber,
+            shapeId: textShapes[0].shapeId,
+            category: 'hierarchy',
+            severity: 'info',
+            message: t('ppt.audit.issue.hierarchy', { slide: slide.slideNumber }),
+            canAutoFix: true,
+            fixKind: 'hierarchy',
+            currentFontPt: sizes[0]
+          });
+        }
+      }
+
+      // Subtle left-edge misalignment check
+      const leftEdges = shapes.map((s) => ({ shapeId: s.shapeId, b: s.bBox ?? s.bbox })).filter((x) => x.b);
+      for (let i = 0; i < leftEdges.length; i++) {
+        for (let j = i + 1; j < leftEdges.length; j++) {
+          const diff = Math.abs(leftEdges[i].b.x0 - leftEdges[j].b.x0);
+          if (diff > 0.004 && diff < 0.025) {
+            issues.push({
+              id: `align-${slide.slideNumber}-${leftEdges[j].shapeId}`,
+              slideNumber: slide.slideNumber,
+              shapeId: leftEdges[j].shapeId,
+              category: 'alignment',
+              severity: 'info',
+              message: t('ppt.audit.issue.alignment', { slide: slide.slideNumber }),
+              canAutoFix: true,
+              fixKind: 'align',
+              targetX0: leftEdges[i].b.x0,
+              bBox: leftEdges[j].b
+            });
+            break;
+          }
+        }
+      }
+
+      // Fill color harmony check
+      const distinctFills = new Set(
+        shapes.map((s) => sanitizeHex6(s.fillColorHex ?? s.fillHex)?.toUpperCase()).filter(Boolean)
+      );
+      if (distinctFills.size > 4) {
+        issues.push({
+          id: `palette-${slide.slideNumber}`,
+          slideNumber: slide.slideNumber,
+          shapeId: null,
+          category: 'color',
+          severity: 'info',
+          message: t('ppt.audit.issue.palette', { slide: slide.slideNumber, count: distinctFills.size }),
+          canAutoFix: themeColors.size > 0 && shapes.some((s) => sanitizeHex6(s.fillColorHex ?? s.fillHex)),
+          fixKind: 'palette'
+        });
       }
     }
 
-    const selectedShape = (slide.shapes ?? []).find((s) => s.shapeId === this.selectedShapeId)
-      ?? null;
+    const penalty = issues.reduce((acc, it) => acc + (it.severity === 'error' ? 14 : it.severity === 'warn' ? 8 : 4), 0);
+    const score = Math.max(35, Math.min(100, 100 - penalty));
+    return { score, issues };
+  }
 
-    const themeColors = projection.theme?.colorScheme ?? null;
-    const themeSwatchesHtml = themeColors
-      ? `<span class="ppt-theme-swatches" title="${escapeHtml(projection.theme?.majorFont ?? 'Theme')}">
-          ${['dk1', 'accent1', 'accent2', 'accent3', 'accent4'].map((k) => {
-            const hex = sanitizeHex6(themeColors[k]);
-            return hex ? `<span class="ppt-theme-dot" style="background:${hex}" title="${k}: ${hex}"></span>` : '';
-          }).join('')}
-        </span>`
-      : '';
+  async applyQuickFix(issue) {
+    if (!issue || !this.projection) return false;
+    const slide = this.projection.slides?.find((s) => s.slideNumber === issue.slideNumber);
+    if (!slide) return false;
 
-    const thumbsHtml = slides.map((s) => {
-      const isAct = s.slideNumber === this.activeSlideNumber ? ' active' : '';
-      const wCount = s.layoutWarnings?.length ?? 0;
-      return `
-        <div class="ppt-thumb${isAct}" data-slide-num="${s.slideNumber}">
-          <div class="ppt-thumb-num">
-            <span>#${s.slideNumber}</span>
-            ${wCount > 0 ? `<span class="ppt-thumb-warn">⚠ ${wCount}</span>` : `<span class="pdf-muted">${escapeHtml(t('common.items', { count: s.shapes.length }))}</span>`}
-          </div>
-          <div class="ppt-thumb-title">${escapeHtml(s.title)}</div>
-        </div>
-      `;
-    }).join('');
-
-    const stageBgParts = [];
-    const bgHex = sanitizeHex6(slide.backgroundColorHex);
-    if (bgHex) stageBgParts.push(`background-color:${bgHex};`);
-    if (slide.backgroundImagePath) {
-      const bgUrl = `/api/ppt/media?documentId=${encodeURIComponent(this.documentId)}&part=${encodeURIComponent(slide.backgroundImagePath)}`;
-      stageBgParts.push(`background-image:url('${bgUrl}');background-size:100% 100%;background-repeat:no-repeat;`);
+    if (issue.fixKind === 'margin' && issue.shapeId && issue.bBox) {
+      const b = issue.bBox;
+      const w = Math.min(0.92, Math.max(0.06, b.x1 - b.x0));
+      const h = Math.min(0.92, Math.max(0.06, b.y1 - b.y0));
+      const nx0 = Math.max(0.04, Math.min(0.96 - w, b.x0));
+      const ny0 = Math.max(0.04, Math.min(0.96 - h, b.y0));
+      const res = await this._callShapeApi({
+        slideNumber: issue.slideNumber,
+        action: 'move_resize',
+        shapeId: issue.shapeId,
+        bBox: { x0: Number(nx0.toFixed(4)), y0: Number(ny0.toFixed(4)), x1: Number((nx0 + w).toFixed(4)), y1: Number((ny0 + h).toFixed(4)) }
+      }, 'ppt.audit.fix.margin');
+      return Boolean(res);
     }
 
-    const slideWidthPt = projection.slideWidthPt || 960;
-    const shapesHtml = (slide.shapes ?? []).map((sh) => {
+    if (issue.fixKind === 'align' && issue.shapeId && issue.bBox && Number.isFinite(issue.targetX0)) {
+      const b = issue.bBox;
+      const w = Math.max(0.05, b.x1 - b.x0);
+      const nx0 = Math.max(0.04, Math.min(0.96 - w, issue.targetX0));
+      const res = await this._callShapeApi({
+        slideNumber: issue.slideNumber,
+        action: 'move_resize',
+        shapeId: issue.shapeId,
+        bBox: { x0: Number(nx0.toFixed(4)), y0: b.y0, x1: Number((nx0 + w).toFixed(4)), y1: b.y1 }
+      }, 'ppt.audit.fix.align');
+      return Boolean(res);
+    }
+
+    if ((issue.fixKind === 'overflow' || issue.fixKind === 'hierarchy') && issue.shapeId) {
+      const sh = (slide.shapes ?? []).find((s) => s.shapeId === issue.shapeId);
+      if (!sh) return false;
+      const nextFont = issue.fixKind === 'overflow'
+        ? Math.max(11, Math.round((sh.fontSizePt || 16) * 0.85))
+        : Math.min(36, Math.round((sh.fontSizePt || 18) + 8));
+      const res = await this._callShapeApi({
+        slideNumber: issue.slideNumber,
+        action: 'style',
+        shapeId: issue.shapeId,
+        fontSizePt: nextFont,
+        bold: issue.fixKind === 'hierarchy' ? true : sh.bold
+      }, `ppt.audit.fix.${issue.fixKind}`);
+      return Boolean(res);
+    }
+
+    if (issue.fixKind === 'overlap' && issue.shapeId) {
+      const sh = (slide.shapes ?? []).find((s) => s.shapeId === issue.shapeId);
+      const b = sh?.bBox ?? sh?.bbox;
+      if (!b) return false;
+      const w = Math.max(0.08, (b.x1 - b.x0) * 0.9);
+      const h = Math.max(0.08, (b.y1 - b.y0) * 0.9);
+      const ny0 = Math.min(0.94 - h, b.y0 + 0.05);
+      const res = await this._callShapeApi({
+        slideNumber: issue.slideNumber,
+        action: 'move_resize',
+        shapeId: issue.shapeId,
+        bBox: { x0: b.x0, y0: Number(ny0.toFixed(4)), x1: Number((b.x0 + w).toFixed(4)), y1: Number((ny0 + h).toFixed(4)) }
+      }, 'ppt.audit.fix.overlap');
+      return Boolean(res);
+    }
+
+    return false;
+  }
+
+  _buildStageShapesHtml(slide, slideWidthPt, warnCountsByShape, interactive = true) {
+    return (slide.shapes ?? []).map((sh) => {
       const b = sh.bBox ?? sh.bbox ?? { x0: 0, y0: 0, x1: 0.2, y1: 0.1 };
       const widthPct = Math.max(0.5, (b.x1 - b.x0) * 100);
       const heightPct = Math.max(0.5, (b.y1 - b.y0) * 100);
       const fillHex = sanitizeHex6(sh.fillColorHex ?? sh.fillHex);
       const borderHex = sanitizeHex6(sh.borderColorHex);
       const borderWidthPx = borderHex ? Math.max(1, Math.min(8, Number(sh.borderWidthPt) || 1.2)) : 0;
-      const isSelected = sh.shapeId === this.selectedShapeId;
+      const isSelected = interactive && sh.shapeId === this.selectedShapeId;
       const isTransparentText = sh.kind === 'textbox' && !fillHex && !borderHex && !sh.imagePath && Boolean(sh.text);
-      const warnCount = warnCountsByShape.get(sh.shapeId) ?? 0;
+      const warnCount = warnCountsByShape?.get(sh.shapeId) ?? 0;
 
       const cls = [
         'ppt-shape',
@@ -324,8 +461,8 @@ export class PptDeckViewer {
         sh.isRoundedRect ? 'ppt-shape-rounded' : '',
         isTransparentText ? 'ppt-shape-textflow' : '',
         isSelected ? 'selected' : '',
-        sh.shapeId === this.focusedShapeId ? 'focused' : '',
-        this.showAuditOverlay && warnCount > 0 ? 'has-warning' : ''
+        interactive && sh.shapeId === this.focusedShapeId ? 'focused' : '',
+        interactive && this.showAuditOverlay && warnCount > 0 ? 'has-warning' : ''
       ].filter(Boolean).join(' ');
 
       const fillStyle = fillHex ? `background-color:${fillHex};` : '';
@@ -350,7 +487,7 @@ export class PptDeckViewer {
         inner += renderRichParagraphsHtml(sh, slideWidthPt);
       }
 
-      const warnBadge = warnCount > 0 && (this.showAuditOverlay || isSelected)
+      const warnBadge = interactive && warnCount > 0 && (this.showAuditOverlay || isSelected)
         ? `<span class="ppt-shape-warn-badge">⚠ ${warnCount}</span>`
         : '';
       const resizeHandle = isSelected
@@ -359,102 +496,283 @@ export class PptDeckViewer {
 
       return `
         <div class="${cls}" style="${style}" data-shape-id="${escapeHtml(sh.shapeId)}" title="${escapeHtml(sh.name)}">
-          <span class="ppt-shape-tag">${escapeHtml(sh.shapeId)}</span>
+          ${interactive ? `<span class="ppt-shape-tag">${escapeHtml(sh.shapeId)}</span>` : ''}
           ${warnBadge}
           ${inner}
           ${resizeHandle}
         </div>
       `;
     }).join('');
+  }
 
-    const warningsHtml = (slide.layoutWarnings ?? []).length === 0
-      ? `<div class="pdf-muted">${escapeHtml(t('ppt.auditClean'))}</div>`
-      : slide.layoutWarnings.map((w) => `
-          <div class="pdf-card pdf-card-alert">
-            <div class="pdf-card-head"><strong>${escapeHtml(t('ppt.auditWarn'))}</strong></div>
-            <div class="pdf-card-body">${escapeHtml(w.message)}</div>
-          </div>
-        `).join('');
+  _buildStageBgStyle(slide) {
+    const parts = [];
+    const bgHex = sanitizeHex6(slide.backgroundColorHex);
+    if (bgHex) parts.push(`background-color:${bgHex};`);
+    if (slide.backgroundImagePath) {
+      const bgUrl = `/api/ppt/media?documentId=${encodeURIComponent(this.documentId)}&part=${encodeURIComponent(slide.backgroundImagePath)}`;
+      parts.push(`background-image:url('${bgUrl}');background-size:100% 100%;background-repeat:no-repeat;`);
+    }
+    return parts.join('');
+  }
 
-    const inlineEditorBar = selectedShape
-      ? `
-        <div class="ppt-inline-editor">
-          <div class="ppt-inline-editor-head">
-            <strong>${escapeHtml(selectedShape.name || selectedShape.shapeId)}</strong>
-            <span class="pdf-muted">${escapeHtml(selectedShape.shapeId)}${selectedShape.fontSizePt ? ` · ${selectedShape.fontSizePt}pt` : ''}</span>
+  render(projection) {
+    this.projection = projection;
+    const slides = projection?.slides ?? [];
+    if (slides.length === 0) {
+      this.container.innerHTML = `<div class="pdf-loading">${escapeHtml(t('ppt.empty'))}</div>`;
+      return;
+    }
+
+    if (this.activeSlideNumber < 1 || this.activeSlideNumber > slides.length) {
+      this.activeSlideNumber = 1;
+    }
+    const slide = slides[this.activeSlideNumber - 1];
+    const ratio = (projection.slideWidthPt || 960) / Math.max(1, projection.slideHeightPt || 540);
+    const slideWidthPt = projection.slideWidthPt || 960;
+
+    const warnCountsByShape = new Map();
+    for (const w of (slide.layoutWarnings ?? [])) {
+      if (w.shapeId) warnCountsByShape.set(w.shapeId, (warnCountsByShape.get(w.shapeId) ?? 0) + 1);
+    }
+
+    const selectedShape = (slide.shapes ?? []).find((s) => s.shapeId === this.selectedShapeId) ?? null;
+
+    const themeColors = projection.theme?.colorScheme ?? {
+      dk1: '#1E293B', accent1: '#2563EB', accent2: '#059669', accent3: '#D97706', accent4: '#7C3AED'
+    };
+    const paletteEntries = ['dk1', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5']
+      .map((k) => [k, sanitizeHex6(themeColors[k])])
+      .filter(([, hex]) => Boolean(hex));
+
+    const thumbsHtml = slides.map((s, idx) => {
+      const isAct = s.slideNumber === this.activeSlideNumber ? ' active' : '';
+      const wCount = s.layoutWarnings?.length ?? 0;
+      const miniBg = sanitizeHex6(s.backgroundColorHex) || '#ffffff';
+      const miniBlocks = (s.shapes ?? []).slice(0, 8).map((sh) => {
+        const b = sh.bBox ?? sh.bbox;
+        if (!b) return '';
+        const fill = sanitizeHex6(sh.fillColorHex ?? sh.fillHex) || 'rgba(148,163,184,0.32)';
+        return `<span class="ppt-mini-shape" style="left:${(b.x0 * 100).toFixed(1)}%;top:${(b.y0 * 100).toFixed(1)}%;width:${Math.max(4, (b.x1 - b.x0) * 100).toFixed(1)}%;height:${Math.max(4, (b.y1 - b.y0) * 100).toFixed(1)}%;background:${fill};"></span>`;
+      }).join('');
+
+      return `
+        <div class="ppt-thumb-card${isAct}" data-slide-num="${s.slideNumber}" draggable="true">
+          <div class="ppt-thumb-head">
+            <span class="ppt-thumb-idx">#${s.slideNumber}</span>
+            ${wCount > 0 ? `<span class="ppt-thumb-warn">⚠ ${wCount}</span>` : ''}
+            <div class="ppt-thumb-ops">
+              <button type="button" class="ppt-thumb-op" data-slide-op="up" data-op-slide="${s.slideNumber}" title="${escapeHtml(t('ppt.rail.moveUp'))}"${idx === 0 ? ' disabled' : ''}>↑</button>
+              <button type="button" class="ppt-thumb-op" data-slide-op="down" data-op-slide="${s.slideNumber}" title="${escapeHtml(t('ppt.rail.moveDown'))}"${idx === slides.length - 1 ? ' disabled' : ''}>↓</button>
+              <button type="button" class="ppt-thumb-op" data-slide-op="clone" data-op-slide="${s.slideNumber}" title="${escapeHtml(t('ppt.rail.clone'))}">⧉</button>
+              <button type="button" class="ppt-thumb-op danger" data-slide-op="delete" data-op-slide="${s.slideNumber}" title="${escapeHtml(t('ppt.rail.delete'))}"${slides.length <= 1 ? ' disabled' : ''}>×</button>
+            </div>
           </div>
-          ${selectedShape.kind === 'textbox' ? `<textarea id="ppt-shape-editor" class="ppt-textarea">${escapeHtml(selectedShape.text)}</textarea>` : ''}
-          <div class="ppt-shape-actions-row">
-            ${selectedShape.kind === 'textbox' ? `<button id="btn-ppt-save-shape" class="btn-rev-accept" type="button">${escapeHtml(t('ppt.saveChanges'))}</button>` : ''}
-            <button id="btn-ppt-shape-front" class="btn-pdf" type="button">${escapeHtml(tr('ppt.bringFront', null, '置于顶层'))}</button>
-            <button id="btn-ppt-shape-back" class="btn-pdf" type="button">${escapeHtml(tr('ppt.sendBack', null, '置于底层'))}</button>
-            <button id="btn-ppt-shape-delete" class="btn-rev-reject" type="button">${escapeHtml(tr('ppt.deleteShape', null, '删除元素'))}</button>
-            <button id="btn-ppt-close-editor" class="btn-pdf" type="button">${escapeHtml(t('common.close'))}</button>
+          <div class="ppt-mini-canvas" style="background:${miniBg};">
+            ${miniBlocks}
           </div>
-        </div>
-      `
-      : `
-        <div class="ppt-inline-editor">
-          <div class="ppt-inline-editor-head">
-            <strong>${escapeHtml(tr('ppt.canvasHintTitle', null, '画布交互'))}</strong>
-            <span class="pdf-muted">${escapeHtml(slide.layoutName || 'Layout')}</span>
-          </div>
-          <div class="pdf-muted">${escapeHtml(tr('ppt.canvasHint', null, '点击任意元素可编辑文本、拖拽移动、右下角缩放或调整层级。'))}</div>
+          <div class="ppt-thumb-title">${escapeHtml(s.title || `Slide ${s.slideNumber}`)}</div>
         </div>
       `;
+    }).join('');
 
-    const notesPanel = `
-      <div class="ppt-notes-bar">
-        <div class="ppt-inline-editor-head">
-          <strong>${escapeHtml(t('ppt.notesTitle'))}</strong>
-          <button id="btn-ppt-save-notes" class="btn-pdf" type="button">${escapeHtml(tr('ppt.saveNotes', null, '保存备注'))}</button>
-        </div>
-        <textarea id="ppt-notes-editor" class="ppt-notes-editor" placeholder="${escapeHtml(t('ppt.notesEmpty'))}">${escapeHtml(slide.notes || '')}</textarea>
-      </div>
-    `;
-
-    const auditBar = this.showAuditOverlay
+    const masterBarHtml = this.masterBarOpen
       ? `
-        <div class="ppt-notes-bar">
-          <div class="pdf-section-title" style="margin-bottom:6px;">${escapeHtml(t('ppt.auditBarTitle', { count: slide.layoutWarnings?.length ?? 0 }))}</div>
-          <div class="pdf-card-stack">${warningsHtml}</div>
+        <div class="ppt-master-bar">
+          <div class="ppt-master-item">
+            <span class="ppt-master-label">${escapeHtml(t('ppt.master.layout'))}</span>
+            <strong>${escapeHtml(slide.layoutName || 'Title & Content')}</strong>
+          </div>
+          <div class="ppt-master-item">
+            <span class="ppt-master-label">${escapeHtml(t('ppt.master.fonts'))}</span>
+            <span>${escapeHtml(projection.theme?.majorFont || 'Segoe UI')} / ${escapeHtml(projection.theme?.minorFont || 'Calibri')}</span>
+          </div>
+          <div class="ppt-master-item">
+            <span class="ppt-master-label">${escapeHtml(t('ppt.master.palette'))}</span>
+            <span class="ppt-master-swatches">
+              ${paletteEntries.map(([k, hex]) => `<button type="button" class="ppt-master-swatch" data-master-color="${hex}" title="${k}: ${hex}" style="background:${hex};"></button>`).join('')}
+            </span>
+          </div>
+          <button type="button" class="soft-btn" id="btn-ppt-new-from-layout">${escapeHtml(t('ppt.master.newFromLayout'))}</button>
         </div>
       `
       : '';
 
+    const selectedFill = sanitizeHex6(selectedShape?.fillColorHex ?? selectedShape?.fillHex) || '#2563EB';
+    const selectedTextCol = sanitizeHex6(selectedShape?.textColorHex) || '#0F172A';
+    const selectedFontSize = Math.round(Number(selectedShape?.fontSizePt) || 18);
+    const selectedAlign = sanitizeAlign(selectedShape?.textAlign);
+
+    const shapeInspectorHtml = selectedShape
+      ? `
+        <div class="ppt-prop-bar">
+          <div class="ppt-prop-row">
+            <strong class="ppt-prop-title">${escapeHtml(selectedShape.name || selectedShape.shapeId)}</strong>
+            <label class="ppt-prop-field"><span>${escapeHtml(t('ppt.prop.fill'))}</span><input type="color" id="ppt-prop-fill" value="${selectedFill}" /></label>
+            <label class="ppt-prop-field"><span>${escapeHtml(t('ppt.prop.textColor'))}</span><input type="color" id="ppt-prop-text-color" value="${selectedTextCol}" /></label>
+            <label class="ppt-prop-field"><span>${escapeHtml(t('ppt.prop.fontSize'))}</span><input type="number" id="ppt-prop-fontsize" class="ppt-num-input" min="8" max="96" value="${selectedFontSize}" /></label>
+            <button type="button" id="btn-ppt-prop-bold" class="btn-pdf${selectedShape.bold ? ' active' : ''}" data-bold="${selectedShape.bold ? '1' : '0'}">${escapeHtml(t('ppt.prop.bold'))}</button>
+            <select id="ppt-prop-align" class="soft-select">
+              <option value="left"${selectedAlign === 'left' ? ' selected' : ''}>${escapeHtml(t('ppt.prop.alignLeft'))}</option>
+              <option value="center"${selectedAlign === 'center' ? ' selected' : ''}>${escapeHtml(t('ppt.prop.alignCenter'))}</option>
+              <option value="right"${selectedAlign === 'right' ? ' selected' : ''}>${escapeHtml(t('ppt.prop.alignRight'))}</option>
+            </select>
+            <button type="button" id="btn-ppt-apply-style" class="btn-pdf">${escapeHtml(t('ppt.prop.applyStyle'))}</button>
+            <button type="button" id="btn-ppt-shape-front" class="btn-pdf">${escapeHtml(tr('ppt.bringFront', null, '置顶'))}</button>
+            <button type="button" id="btn-ppt-shape-back" class="btn-pdf">${escapeHtml(tr('ppt.sendBack', null, '置底'))}</button>
+            <button type="button" id="btn-ppt-shape-delete" class="btn-rev-reject">${escapeHtml(tr('ppt.deleteShape', null, '删除'))}</button>
+            <button type="button" id="btn-ppt-close-editor" class="icon-close" title="${escapeHtml(t('common.close'))}">✕</button>
+          </div>
+          ${selectedShape.kind === 'textbox' ? `
+            <div class="ppt-prop-text-row">
+              <textarea id="ppt-shape-editor" class="ppt-textarea" rows="2" placeholder="${escapeHtml(t('ppt.prop.textPh'))}">${escapeHtml(selectedShape.text)}</textarea>
+              <button type="button" id="btn-ppt-save-shape" class="btn-rev-accept">${escapeHtml(t('ppt.saveChanges'))}</button>
+            </div>
+          ` : ''}
+        </div>
+      `
+      : '';
+
+    const shapesHtml = this._buildStageShapesHtml(slide, slideWidthPt, warnCountsByShape, true);
+    const stageBgStyle = this._buildStageBgStyle(slide);
+
     this.container.innerHTML = `
       <div class="ppt-shell">
         <div class="ppt-toolbar">
-          <div>
+          <div class="ppt-toolbar-left">
             <strong>${escapeHtml(t('ppt.pageCounter', { cur: slide.slideNumber, total: slides.length }))}</strong>
-            <span class="pdf-muted">${escapeHtml(t('ppt.aspectRatio', { ratio: projection.aspectRatio }))}</span>
-            ${themeSwatchesHtml}
+            <span class="pdf-muted">${escapeHtml(t('ppt.aspectRatio', { ratio: projection.aspectRatio || '16:9' }))}</span>
           </div>
           <div class="ppt-toolbar-actions">
-            <button id="btn-ppt-add-rect" class="btn-pdf" type="button">${escapeHtml(tr('ppt.addShape', null, '+ 形状'))}</button>
-            <button id="btn-ppt-insert-img" class="btn-pdf" type="button">${escapeHtml(tr('ppt.insertImage', null, '+ 图片'))}</button>
+            <button id="btn-ppt-master" class="btn-pdf${this.masterBarOpen ? ' active' : ''}" type="button" title="${escapeHtml(t('ppt.tool.masterTitle'))}">${escapeHtml(t('ppt.tool.master'))}</button>
+            <span class="ppt-bar-sep"></span>
+            <button id="btn-ppt-add-text" class="btn-pdf" type="button">${escapeHtml(t('ppt.tool.addText'))}</button>
+            <button id="btn-ppt-add-rect" class="btn-pdf" type="button">${escapeHtml(t('ppt.tool.addShape'))}</button>
+            <button id="btn-ppt-insert-img" class="btn-pdf" type="button">${escapeHtml(t('ppt.tool.addImage'))}</button>
+            <button id="btn-ppt-add-table" class="btn-pdf" type="button">${escapeHtml(t('ppt.tool.addTable'))}</button>
+            <button id="btn-ppt-add-chart" class="btn-pdf" type="button">${escapeHtml(t('ppt.tool.addChart'))}</button>
             <input id="ppt-img-file-input" class="ppt-file-input-hidden" type="file" accept="image/png,image/jpeg,image/gif,image/webp" />
-            <button id="btn-ppt-clone" class="btn-pdf" type="button">${escapeHtml(t('ppt.cloneSlide'))}</button>
-            <button id="btn-ppt-audit" class="btn-pdf${this.showAuditOverlay ? ' active' : ''}" type="button">${escapeHtml(t('ppt.audit'))}${totalWarnings > 0 ? ` (${totalWarnings})` : ''}</button>
           </div>
         </div>
-        <div class="ppt-body-grid">
-          <aside class="ppt-thumbs">${thumbsHtml}</aside>
-          <section class="ppt-stage-wrap">
-            <div class="ppt-slide-stage" id="ppt-slide-stage" style="aspect-ratio:${ratio.toFixed(4)};${stageBgParts.join('')}">
-              ${shapesHtml}
+
+        ${masterBarHtml}
+
+        <div class="ppt-workbench-grid">
+          <aside class="ppt-rail">
+            <div class="ppt-rail-header">
+              <span class="ppt-rail-title">${escapeHtml(t('ppt.rail.title'))} (${slides.length})</span>
+              <button id="btn-ppt-new-slide" class="btn-pdf" type="button">${escapeHtml(t('ppt.rail.newSlide'))}</button>
             </div>
-            ${auditBar}
-            <div class="ppt-bottom-panels">
-              ${inlineEditorBar}
-              ${notesPanel}
+            <div class="ppt-rail-list" id="ppt-thumbs-list">${thumbsHtml}</div>
+          </aside>
+
+          <section class="ppt-main-column">
+            ${shapeInspectorHtml}
+
+            <div class="ppt-stage-viewport">
+              <div class="ppt-slide-stage" id="ppt-slide-stage" style="aspect-ratio:${ratio.toFixed(4)};${stageBgStyle}">
+                ${shapesHtml}
+              </div>
+            </div>
+
+            <div id="ppt-notes-resizer" class="ppt-notes-resizer" title="${escapeHtml(t('ppt.notesResizeTitle'))}">
+              <span class="ppt-notes-grip"></span>
+            </div>
+
+            <div class="ppt-notes-dock${this.notesCollapsed ? ' collapsed' : ''}" id="ppt-notes-dock" style="height:${this.notesCollapsed ? 36 : this.notesHeightPx}px;">
+              <div class="ppt-notes-dock-head">
+                <div class="ppt-notes-dock-left">
+                  <button type="button" id="btn-ppt-toggle-notes" class="ppt-notes-chevron" title="${escapeHtml(t('ppt.notesToggle'))}">${this.notesCollapsed ? '▸' : '▾'}</button>
+                  <strong>${escapeHtml(t('ppt.notesTitle'))}</strong>
+                  <span id="ppt-notes-dirty" class="ppt-notes-dirty" hidden>${escapeHtml(t('ppt.notesUnsaved'))}</span>
+                </div>
+                <button id="btn-ppt-save-notes" class="btn-pdf" type="button">${escapeHtml(tr('ppt.saveNotes', null, '保存备注'))}</button>
+              </div>
+              <textarea id="ppt-notes-editor" class="ppt-notes-editor" placeholder="${escapeHtml(t('ppt.notesEmpty'))}"${this.notesCollapsed ? ' hidden' : ''}>${escapeHtml(slide.notes || '')}</textarea>
             </div>
           </section>
         </div>
       </div>
     `;
 
-    this.bindEvents(slide, selectedShape);
+    this.bindEvents(slide, selectedShape, slides);
+    this.onDeckUpdated(projection);
+  }
+
+  openPresentationMode() {
+    if (!this.projection?.slides?.length) return;
+    this.closePresentationMode();
+
+    const slides = this.projection.slides;
+    let curIdx = Math.max(0, Math.min(slides.length - 1, this.activeSlideNumber - 1));
+    let showNotes = false;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'ppt-present-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+
+    const renderSlide = () => {
+      const s = slides[curIdx];
+      const ratio = (this.projection.slideWidthPt || 960) / Math.max(1, this.projection.slideHeightPt || 540);
+      const slideWidthPt = this.projection.slideWidthPt || 960;
+      const bgStyle = this._buildStageBgStyle(s);
+      const shapesHtml = this._buildStageShapesHtml(s, slideWidthPt, null, false);
+
+      overlay.innerHTML = `
+        <div class="ppt-present-stage-wrap">
+          <div class="ppt-slide-stage ppt-present-stage" style="aspect-ratio:${ratio.toFixed(4)};${bgStyle}">
+            ${shapesHtml}
+          </div>
+        </div>
+        ${showNotes ? `<div class="ppt-present-notes">${escapeHtml(s.notes || t('ppt.notesEmpty'))}</div>` : ''}
+        <div class="ppt-present-bar">
+          <button type="button" class="ppt-present-btn" data-pres="prev"${curIdx === 0 ? ' disabled' : ''}>‹</button>
+          <span class="ppt-present-counter">${curIdx + 1} / ${slides.length}</span>
+          <button type="button" class="ppt-present-btn" data-pres="next"${curIdx === slides.length - 1 ? ' disabled' : ''}>›</button>
+          <button type="button" class="ppt-present-btn${showNotes ? ' active' : ''}" data-pres="notes">${escapeHtml(t('ppt.presentNotes'))}</button>
+          <button type="button" class="ppt-present-btn exit" data-pres="exit">${escapeHtml(t('ppt.presentExit'))}</button>
+        </div>
+      `;
+
+      overlay.querySelector('[data-pres="prev"]')?.addEventListener('click', () => {
+        if (curIdx > 0) { curIdx--; renderSlide(); }
+      });
+      overlay.querySelector('[data-pres="next"]')?.addEventListener('click', () => {
+        if (curIdx < slides.length - 1) { curIdx++; renderSlide(); }
+      });
+      overlay.querySelector('[data-pres="notes"]')?.addEventListener('click', () => {
+        showNotes = !showNotes;
+        renderSlide();
+      });
+      overlay.querySelector('[data-pres="exit"]')?.addEventListener('click', () => this.closePresentationMode());
+    };
+
+    this._presentKeyHandler = (e) => {
+      if (e.key === 'Escape') {
+        this.closePresentationMode();
+      } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        if (curIdx < slides.length - 1) { curIdx++; renderSlide(); }
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        if (curIdx > 0) { curIdx--; renderSlide(); }
+      }
+    };
+
+    document.addEventListener('keydown', this._presentKeyHandler);
+    document.body.appendChild(overlay);
+    this._presentOverlay = overlay;
+    renderSlide();
+  }
+
+  closePresentationMode() {
+    if (this._presentKeyHandler) {
+      document.removeEventListener('keydown', this._presentKeyHandler);
+      this._presentKeyHandler = null;
+    }
+    if (this._presentOverlay) {
+      this._presentOverlay.remove();
+      this._presentOverlay = null;
+    }
   }
 
   async _callShapeApi(body, traceKey) {
@@ -472,10 +790,11 @@ export class PptDeckViewer {
     const payload = await res.json();
     if (!res.ok) {
       this.onTrace(`${traceKey}.err`, payload);
+      this.onToast(t('wb.toast.failed', { error: payload.error || res.status }), 'error');
       return null;
     }
     this.onTrace(traceKey, { action: body.action, shapeId: payload.result?.targetShapeId ?? body.shapeId });
-    if (payload.result?.targetShapeId && (body.action === 'add' || body.action === 'move_resize')) {
+    if (payload.result?.targetShapeId && (body.action === 'add' || body.action === 'move_resize' || body.action === 'style')) {
       this.selectedShapeId = payload.result.targetShapeId;
     } else if (body.action === 'delete') {
       this.selectedShapeId = null;
@@ -485,17 +804,169 @@ export class PptDeckViewer {
     return payload;
   }
 
-  bindEvents(slide, selectedShape) {
+  async _createNewSlide(layoutName = null) {
+    const res = await fetch('/api/ppt/create-slide', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: this.workspaceId,
+        branchId: this.branchId,
+        documentId: this.documentId,
+        layoutName,
+        title: `Slide ${(this.projection?.slides?.length ?? 0) + 1}`,
+        body: t('ppt.defaultTextboxText'),
+        author: 'human:studio'
+      })
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      this.onToast(t('wb.toast.failed', { error: payload.error || res.status }), 'error');
+      return;
+    }
+    if (payload.track?.projection) {
+      this.activeSlideNumber = payload.result?.slideNumber ?? payload.track.projection.slideCount;
+      this.selectedShapeId = null;
+      this.render(payload.track.projection);
+      this.onToast(t('wb.toast.saved'), 'success');
+      await this.onMutated(payload);
+    }
+  }
+
+  async _manageSlide(body) {
+    const res = await fetch('/api/ppt/slides', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: this.workspaceId,
+        branchId: this.branchId,
+        documentId: this.documentId,
+        author: 'human:studio',
+        ...body
+      })
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      this.onToast(t('wb.toast.failed', { error: payload.error || res.status }), 'error');
+      return null;
+    }
+    if (payload.track?.projection) {
+      if (body.action === 'clone_slide') {
+        this.activeSlideNumber = payload.track.projection.slideCount;
+      } else if (body.action === 'delete_slide') {
+        this.activeSlideNumber = Math.max(1, Math.min(this.activeSlideNumber, payload.track.projection.slideCount));
+      }
+      this.selectedShapeId = null;
+      this.render(payload.track.projection);
+      await this.onMutated(payload);
+    }
+    return payload;
+  }
+
+  bindEvents(slide, selectedShape, slides) {
     const stageEl = this.container.querySelector('#ppt-slide-stage');
 
-    this.container.querySelectorAll('.ppt-thumb').forEach((el) => {
-      el.addEventListener('click', () => {
-        this.activeSlideNumber = Number(el.getAttribute('data-slide-num')) || 1;
+    // Slide rail selection, quick ops, and drag-and-drop reorder
+    this.container.querySelectorAll('.ppt-thumb-card').forEach((card) => {
+      const slideNum = Number(card.getAttribute('data-slide-num')) || 1;
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        this.activeSlideNumber = slideNum;
         this.selectedShapeId = null;
         this.render(this.projection);
       });
+
+      card.addEventListener('dragstart', (e) => {
+        this._draggedSlideNum = slideNum;
+        card.classList.add('is-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', String(slideNum));
+        }
+      });
+      card.addEventListener('dragend', () => {
+        this._draggedSlideNum = null;
+        card.classList.remove('is-dragging');
+        this.container.querySelectorAll('.ppt-thumb-card.drag-over').forEach((el) => el.classList.remove('drag-over'));
+      });
+      card.addEventListener('dragover', (e) => {
+        if (this._draggedSlideNum && this._draggedSlideNum !== slideNum) {
+          e.preventDefault();
+          card.classList.add('drag-over');
+        }
+      });
+      card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+      card.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        card.classList.remove('drag-over');
+        const from = this._draggedSlideNum;
+        if (!from || from === slideNum) return;
+        const order = slides.map((s) => s.slideNumber);
+        const fromIdx = order.indexOf(from);
+        const toIdx = order.indexOf(slideNum);
+        if (fromIdx < 0 || toIdx < 0) return;
+        order.splice(fromIdx, 1);
+        order.splice(toIdx, 0, from);
+        this.activeSlideNumber = toIdx + 1;
+        await this._manageSlide({ action: 'reorder_slides', slideOrder: order });
+      });
     });
 
+    this.container.querySelectorAll('[data-slide-op]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const op = btn.getAttribute('data-slide-op');
+        const num = Number(btn.getAttribute('data-op-slide')) || 1;
+        if (op === 'clone') {
+          await this._manageSlide({ action: 'clone_slide', sourceSlideNumber: num });
+        } else if (op === 'delete') {
+          if (slides.length <= 1) {
+            this.onToast(t('ppt.rail.minOneSlide'), 'warn');
+            return;
+          }
+          if (!window.confirm(t('ppt.rail.confirmDelete', { n: num }))) return;
+          await this._manageSlide({ action: 'delete_slide', deleteSlideNumber: num });
+        } else if (op === 'up' || op === 'down') {
+          const order = slides.map((s) => s.slideNumber);
+          const idx = order.indexOf(num);
+          const swapIdx = op === 'up' ? idx - 1 : idx + 1;
+          if (idx < 0 || swapIdx < 0 || swapIdx >= order.length) return;
+          [order[idx], order[swapIdx]] = [order[swapIdx], order[idx]];
+          this.activeSlideNumber = swapIdx + 1;
+          await this._manageSlide({ action: 'reorder_slides', slideOrder: order });
+        }
+      });
+    });
+
+    this.container.querySelector('#btn-ppt-new-slide')?.addEventListener('click', () => void this._createNewSlide(slide.layoutName || null));
+    this.container.querySelector('#btn-ppt-new-from-layout')?.addEventListener('click', () => void this._createNewSlide(slide.layoutName || null));
+
+    this.container.querySelector('#btn-ppt-master')?.addEventListener('click', () => {
+      this.masterBarOpen = !this.masterBarOpen;
+      this.render(this.projection);
+    });
+
+    this.container.querySelectorAll('[data-master-color]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const hex = btn.getAttribute('data-master-color');
+        if (!hex || !selectedShape) return;
+        await this._callShapeApi({
+          slideNumber: slide.slideNumber,
+          action: 'style',
+          shapeId: selectedShape.shapeId,
+          fillColorHex: hex
+        }, 'ppt.master.color');
+      });
+    });
+
+    // Click empty stage area to deselect shape
+    stageEl?.addEventListener('pointerdown', (ev) => {
+      if (ev.target === stageEl && this.selectedShapeId) {
+        this.selectedShapeId = null;
+        this.render(this.projection);
+      }
+    });
+
+    // Shape selection, drag-move, and corner resize
     this.container.querySelectorAll('.ppt-shape').forEach((el) => {
       el.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0) return;
@@ -578,6 +1049,7 @@ export class PptDeckViewer {
       });
     });
 
+    // Shape text & style editing
     this.container.querySelector('#btn-ppt-save-shape')?.addEventListener('click', async () => {
       if (!selectedShape) return;
       const newText = this.container.querySelector('#ppt-shape-editor')?.value ?? '';
@@ -598,39 +1070,40 @@ export class PptDeckViewer {
       const payload = await res.json();
       if (!res.ok) {
         this.onTrace('ppt.edit.err', payload);
+        this.onToast(t('wb.toast.failed', { error: payload.error || res.status }), 'error');
         return;
       }
-      this.onTrace('ppt.edit', {
-        slideNumber: slide.slideNumber,
-        shapeId: selectedShape.shapeId,
-        warnings: payload.edit?.layoutWarnings?.length ?? 0
-      });
+      this.onTrace('ppt.edit', { slideNumber: slide.slideNumber, shapeId: selectedShape.shapeId });
       if (payload.track?.projection) this.render(payload.track.projection);
+      this.onToast(t('wb.toast.saved'), 'success');
       await this.onMutated(payload);
     });
 
-    this.container.querySelector('#btn-ppt-save-notes')?.addEventListener('click', async () => {
-      const notesText = this.container.querySelector('#ppt-notes-editor')?.value ?? '';
-      const res = await fetch('/api/ppt/edit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId: this.workspaceId,
-          branchId: this.branchId,
-          documentId: this.documentId,
-          slideNumber: slide.slideNumber,
-          notesText,
-          author: 'human:studio'
-        })
-      });
-      const payload = await res.json();
-      if (!res.ok) {
-        this.onTrace('ppt.notes.err', payload);
-        return;
-      }
-      this.onTrace('ppt.notes', { slideNumber: slide.slideNumber });
-      if (payload.track?.projection) this.render(payload.track.projection);
-      await this.onMutated(payload);
+    const boldBtn = this.container.querySelector('#btn-ppt-prop-bold');
+    boldBtn?.addEventListener('click', () => {
+      const next = boldBtn.getAttribute('data-bold') !== '1';
+      boldBtn.setAttribute('data-bold', next ? '1' : '0');
+      boldBtn.classList.toggle('active', next);
+    });
+
+    this.container.querySelector('#btn-ppt-apply-style')?.addEventListener('click', async () => {
+      if (!selectedShape) return;
+      const fillColorHex = this.container.querySelector('#ppt-prop-fill')?.value;
+      const textColorHex = this.container.querySelector('#ppt-prop-text-color')?.value;
+      const fontSizePt = Number(this.container.querySelector('#ppt-prop-fontsize')?.value) || undefined;
+      const bold = boldBtn?.getAttribute('data-bold') === '1';
+      const align = this.container.querySelector('#ppt-prop-align')?.value || 'left';
+      const ok = await this._callShapeApi({
+        slideNumber: slide.slideNumber,
+        action: 'style',
+        shapeId: selectedShape.shapeId,
+        fillColorHex,
+        textColorHex,
+        fontSizePt,
+        bold,
+        align
+      }, 'ppt.shape.style');
+      if (ok) this.onToast(t('wb.toast.saved'), 'success');
     });
 
     this.container.querySelector('#btn-ppt-shape-front')?.addEventListener('click', async () => {
@@ -648,22 +1121,90 @@ export class PptDeckViewer {
       await this._callShapeApi({ slideNumber: slide.slideNumber, action: 'delete', shapeId: selectedShape.shapeId }, 'ppt.shape.delete');
     });
 
+    this.container.querySelector('#btn-ppt-close-editor')?.addEventListener('click', () => {
+      this.selectedShapeId = null;
+      this.render(this.projection);
+    });
+
+    // Element creation tools
+    this.container.querySelector('#btn-ppt-add-text')?.addEventListener('click', async () => {
+      await this._callShapeApi({
+        slideNumber: slide.slideNumber,
+        action: 'add',
+        shapeKind: 'textbox',
+        text: t('ppt.defaultTextboxText'),
+        textColorHex: '#0F172A',
+        fontSizePt: 18,
+        bBox: { x0: 0.12, y0: 0.64, x1: 0.56, y1: 0.78 }
+      }, 'ppt.shape.add_text');
+    });
+
     this.container.querySelector('#btn-ppt-add-rect')?.addEventListener('click', async () => {
       await this._callShapeApi({
         slideNumber: slide.slideNumber,
         action: 'add',
         shapeKind: 'roundRect',
-        text: 'New Card',
+        text: t('ppt.defaultCardText'),
         fillColorHex: '#2563EB',
         textColorHex: '#FFFFFF',
+        fontSizePt: 16,
         bBox: { x0: 0.62, y0: 0.62, x1: 0.88, y1: 0.82 }
       }, 'ppt.shape.add');
     });
 
-    const imgInput = this.container.querySelector('#ppt-img-file-input');
-    this.container.querySelector('#btn-ppt-insert-img')?.addEventListener('click', () => {
-      imgInput?.click();
+    this.container.querySelector('#btn-ppt-add-table')?.addEventListener('click', async () => {
+      const res = await fetch('/api/ppt/tables-charts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: this.workspaceId,
+          branchId: this.branchId,
+          documentId: this.documentId,
+          slideNumber: slide.slideNumber,
+          action: 'create_table',
+          headers: ['Metric', 'Q3', 'Q4'],
+          rows: [['Revenue', '120M', '156M'], ['Margin', '24%', '28%']],
+          headerFillHex: '#1E3A8A',
+          bBox: { x0: 0.10, y0: 0.48, x1: 0.52, y1: 0.82 },
+          author: 'human:studio'
+        })
+      });
+      const payload = await res.json();
+      if (res.ok && payload.track?.projection) {
+        this.render(payload.track.projection);
+        this.onToast(t('wb.toast.saved'), 'success');
+        await this.onMutated(payload);
+      }
     });
+
+    this.container.querySelector('#btn-ppt-add-chart')?.addEventListener('click', async () => {
+      const res = await fetch('/api/ppt/tables-charts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: this.workspaceId,
+          branchId: this.branchId,
+          documentId: this.documentId,
+          slideNumber: slide.slideNumber,
+          action: 'create_chart',
+          chartType: 'column',
+          chartTitle: 'Quarterly Growth',
+          categories: ['Q1', 'Q2', 'Q3', 'Q4'],
+          series: [{ name: 'Actual', values: [42, 58, 74, 96], colorHex: '#2563EB' }],
+          bBox: { x0: 0.54, y0: 0.42, x1: 0.92, y1: 0.84 },
+          author: 'human:studio'
+        })
+      });
+      const payload = await res.json();
+      if (res.ok && payload.track?.projection) {
+        this.render(payload.track.projection);
+        this.onToast(t('wb.toast.saved'), 'success');
+        await this.onMutated(payload);
+      }
+    });
+
+    const imgInput = this.container.querySelector('#ppt-img-file-input');
+    this.container.querySelector('#btn-ppt-insert-img')?.addEventListener('click', () => imgInput?.click());
     imgInput?.addEventListener('change', async () => {
       const file = imgInput.files?.[0];
       if (!file) return;
@@ -689,11 +1230,10 @@ export class PptDeckViewer {
         });
         const payload = await res.json();
         if (!res.ok) {
-          this.onTrace('ppt.media.err', payload);
+          this.onToast(t('wb.toast.failed', { error: payload.error || res.status }), 'error');
           return;
         }
         this.selectedShapeId = payload.result?.shapeId ?? null;
-        this.onTrace('ppt.media.insert', { slideNumber: slide.slideNumber, shapeId: this.selectedShapeId });
         if (payload.track?.projection) this.render(payload.track.projection);
         await this.onMutated(payload);
       };
@@ -701,43 +1241,71 @@ export class PptDeckViewer {
       imgInput.value = '';
     });
 
-    this.container.querySelector('#btn-ppt-clone')?.addEventListener('click', async () => {
-      const res = await fetch('/api/ppt/slides', {
+    // Bottom Resizable Speaker Notes
+    const notesEditor = this.container.querySelector('#ppt-notes-editor');
+    const notesDirty = this.container.querySelector('#ppt-notes-dirty');
+    const notesDock = this.container.querySelector('#ppt-notes-dock');
+    const notesResizer = this.container.querySelector('#ppt-notes-resizer');
+
+    notesEditor?.addEventListener('input', () => {
+      if (notesDirty) notesDirty.hidden = false;
+    });
+
+    this.container.querySelector('#btn-ppt-toggle-notes')?.addEventListener('click', () => {
+      this.notesCollapsed = !this.notesCollapsed;
+      this.render(this.projection);
+    });
+
+    notesResizer?.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (this.notesCollapsed) {
+        this.notesCollapsed = false;
+        notesDock?.classList.remove('collapsed');
+        if (notesEditor) notesEditor.hidden = false;
+      }
+      const startY = e.clientY;
+      const startH = notesDock ? notesDock.getBoundingClientRect().height : this.notesHeightPx;
+      notesResizer.classList.add('dragging');
+
+      const onMove = (ev) => {
+        const delta = startY - ev.clientY;
+        const nextH = Math.max(72, Math.min(320, Math.round(startH + delta)));
+        this.notesHeightPx = nextH;
+        if (notesDock) notesDock.style.height = `${nextH}px`;
+      };
+      const onUp = () => {
+        notesResizer.classList.remove('dragging');
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+
+    this.container.querySelector('#btn-ppt-save-notes')?.addEventListener('click', async () => {
+      const notesText = notesEditor?.value ?? '';
+      const res = await fetch('/api/ppt/edit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspaceId: this.workspaceId,
           branchId: this.branchId,
           documentId: this.documentId,
-          action: 'clone_slide',
-          sourceSlideNumber: slide.slideNumber,
+          slideNumber: slide.slideNumber,
+          notesText,
           author: 'human:studio'
         })
       });
       const payload = await res.json();
-      if (res.ok && payload.track?.projection) {
-        this.activeSlideNumber = payload.track.projection.slideCount;
-        this.render(payload.track.projection);
-        await this.onMutated(payload);
+      if (!res.ok) {
+        this.onTrace('ppt.notes.err', payload);
+        this.onToast(t('wb.toast.failed', { error: payload.error || res.status }), 'error');
+        return;
       }
-    });
-
-    this.container.querySelector('#btn-ppt-close-editor')?.addEventListener('click', () => {
-      this.selectedShapeId = null;
-      this.render(this.projection);
-    });
-
-    this.container.querySelector('#btn-ppt-audit')?.addEventListener('click', async () => {
-      this.showAuditOverlay = !this.showAuditOverlay;
-      this.render(this.projection);
-      if (this.showAuditOverlay) {
-        const qs = new URLSearchParams({ documentId: this.documentId });
-        const res = await fetch(`/api/ppt/audit?${qs}`);
-        if (res.ok) {
-          const payload = await res.json();
-          this.onTrace('ppt.audit', payload.audit ?? payload);
-        }
-      }
+      this.onTrace('ppt.notes', { slideNumber: slide.slideNumber });
+      if (payload.track?.projection) this.render(payload.track.projection);
+      this.onToast(t('ppt.notesSaved'), 'success');
+      await this.onMutated(payload);
     });
   }
 }
