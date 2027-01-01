@@ -1,0 +1,105 @@
+/* src/Studio.Web.Core/styles/tokens.css
+ * Shared Design Tokens for OfficeAgentStudio independent products (Excel, Word, PDF, PPT).
+ * Zero-build native CSS custom properties (Material 3 Light Workspace theme).
+ */
+
+:root {
+  /* Surface & Canvas */
+  --studio-bg-canvas: #f0f4f9;
+  --studio-bg-surface: #ffffff;
+  --studio-bg-subtle: #f8fafd;
+  --studio-bg-hover: #e9eef6;
+  --studio-bg-elevated: rgba(255, 255, 255, 0.94);
+
+  /* Borders */
+  --studio-border-soft: rgba(11, 87, 208, 0.08);
+  --studio-border-strong: rgba(11, 87, 208, 0.16);
+
+  /* Typography Colors */
+  --studio-text-main: #1f1f1f;
+  --studio-text-secondary: #444746;
+  --studio-text-muted: #747775;
+
+  /* Brand & Semantic Accents */
+  --studio-accent: #0b57d0;
+  --studio-accent-hover: #0842a0;
+  --studio-accent-soft: #d3e3fd;
+  --studio-accent-ink: #041e49;
+  --studio-green: #146c2e;
+  --studio-green-soft: #e6f4ea;
+  --studio-amber: #b06000;
+  --studio-amber-soft: #fef7e0;
+  --studio-red: #b3261e;
+  --studio-red-soft: #fce8e6;
+
+  /* Product Badge Tones */
+  --studio-tone-excel-bg: #e6f4ea;
+  --studio-tone-excel-fg: #137333;
+  --studio-tone-word-bg: #e8f0fe;
+  --studio-tone-word-fg: #1967d2;
+  --studio-tone-pdf-bg: #fce8e6;
+  --studio-tone-pdf-fg: #c5221f;
+  --studio-tone-ppt-bg: #fef7e0;
+  --studio-tone-ppt-fg: #b06000;
+
+  /* LayerFS / Multi-Cursor Lane Palette */
+  --studio-lane-0: #4f46e5;
+  --studio-lane-1: #059669;
+  --studio-lane-2: #d97706;
+  --studio-lane-3: #dc2626;
+  --studio-lane-4: #0284c7;
+  --studio-lane-5: #7c3aed;
+
+  /* Elevation */
+  --studio-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 3px 1px rgba(0, 0, 0, 0.04);
+  --studio-shadow-md: 0 2px 6px 2px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.08);
+  --studio-shadow-lg: 0 8px 24px rgba(11, 87, 208, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06);
+
+  /* Radii */
+  --studio-radius-xs: 6px;
+  --studio-radius-sm: 10px;
+  --studio-radius-md: 16px;
+  --studio-radius-lg: 20px;
+  --studio-radius-pill: 999px;
+
+  /* Typography */
+  --studio-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --studio-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Shell Layout Metrics */
+  --studio-topbar-height: 48px;
+  --studio-panel-width: 380px;
+  --studio-panel-min-width: 300px;
+  --studio-panel-max-width: 560px;
+  --studio-capsule-offset: 16px;
+
+  /* Z-Index Scale */
+  --studio-z-topbar: 30;
+  --studio-z-capsule: 45;
+  --studio-z-toast: 60;
+  --studio-z-modal: 100;
+
+  /* Legacy Aliases for Gradual Product Adoption */
+  --bg-canvas: var(--studio-bg-canvas);
+  --bg-surface: var(--studio-bg-surface);
+  --bg-subtle: var(--studio-bg-subtle);
+  --bg-hover: var(--studio-bg-hover);
+  --border-soft: var(--studio-border-soft);
+  --border-strong: var(--studio-border-strong);
+  --text-main: var(--studio-text-main);
+  --text-secondary: var(--studio-text-secondary);
+  --text-muted: var(--studio-text-muted);
+  --accent: var(--studio-accent);
+  --accent-hover: var(--studio-accent-hover);
+  --accent-soft: var(--studio-accent-soft);
+  --green: var(--studio-green);
+  --amber: var(--studio-amber);
+  --amber-soft: var(--studio-amber-soft);
+  --red: var(--studio-red);
+  --shadow-sm: var(--studio-shadow-sm);
+  --shadow-md: var(--studio-shadow-md);
+  --shadow-lg: var(--studio-shadow-lg);
+  --radius-sm: var(--studio-radius-sm);
+  --radius-md: var(--studio-radius-md);
+  --radius-lg: var(--studio-radius-lg);
+}

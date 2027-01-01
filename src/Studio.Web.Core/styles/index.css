@@ -1,0 +1,6 @@
+/* src/Studio.Web.Core/styles/index.css
+ * Convenience entry point combining shared tokens and minimal contextual shell styles.
+ */
+
+@import url("./tokens.css");
+@import url("./shell.css");

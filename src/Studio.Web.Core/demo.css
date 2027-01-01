@@ -1,0 +1,62 @@
+/* src/Studio.Web.Core/demo.css
+ * Sample canvas styling for Studio.Web.Core standalone verification demo.
+ */
+
+.demo-canvas {
+  padding: 24px 28px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 100%;
+  background: var(--studio-bg-surface);
+}
+
+.demo-canvas-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--studio-border-soft);
+}
+
+.demo-canvas-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--studio-text-main);
+}
+
+.demo-canvas-sub {
+  font-size: 12px;
+  color: var(--studio-text-muted);
+  margin-top: 3px;
+}
+
+.demo-grid {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-radius-sm);
+  overflow: hidden;
+  font-size: 13px;
+}
+
+.demo-grid th,
+.demo-grid td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--studio-border-soft);
+  border-right: 1px solid var(--studio-border-soft);
+  text-align: left;
+}
+
+.demo-grid th {
+  background: var(--studio-bg-subtle);
+  font-weight: 700;
+  color: var(--studio-text-secondary);
+}
+
+.demo-grid tr.is-highlighted td {
+  background: var(--studio-accent-soft);
+  color: var(--studio-accent-ink);
+  font-weight: 600;
+}
