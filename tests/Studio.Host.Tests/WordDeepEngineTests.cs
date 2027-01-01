@@ -4,12 +4,15 @@ using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
 using DocumentFormat.OpenXml.Wordprocessing;
 using Microsoft.AspNetCore.Http;
+using Studio.Core.Bridge;
+using Studio.Core.GitEngine;
+using Studio.Core.Mcp;
+using Studio.Core.Security;
+using Studio.Core.Workspace;
 using Studio.Host.Adapters.Excel;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
-using Studio.Host.GitEngine;
 using Studio.Host.Mcp;
 using Studio.Host.Security;
 using Studio.Host.Workspace;
@@ -238,7 +241,7 @@ public sealed class WordDeepEngineTests : IDisposable
         var pptStore = new PptDocumentStore(Path.Combine(dataDir, "ppt-docs"), new OpenXmlPptEngine(), hotEngine, coldRepo);
         var catalog = new WorkspaceDocumentCatalog(dataDir, new OpenXmlUniverConverter(), new WorkbookComplexityGuard(), hotEngine, coldRepo);
         var approvalGate = new ApprovalGateService();
-        var executor = new StudioMcpToolExecutor(
+        var executor = StudioHostMcpExtensions.CreateFullSuiteExecutor(
             new WorkspaceStateRegistry("ws-word", "report-q4-01"),
             catalog,
             hotEngine,
@@ -251,7 +254,7 @@ public sealed class WordDeepEngineTests : IDisposable
             approvalGate,
             new HttpContextAccessor());
 
-        var tools = McpToolRegistry.GetToolsForKinds(["word"]);
+        var tools = executor.Registry.GetToolsForKinds(["word"]);
         Assert.Equal(17, tools.Count);
         var names = tools.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("word_format_blocks", names);

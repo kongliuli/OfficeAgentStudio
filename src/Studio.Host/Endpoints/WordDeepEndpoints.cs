@@ -1,5 +1,5 @@
+using Studio.Core.Bridge;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
 
 namespace Studio.Host.Endpoints;
 

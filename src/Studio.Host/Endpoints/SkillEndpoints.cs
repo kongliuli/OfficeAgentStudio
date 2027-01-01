@@ -1,4 +1,4 @@
-using Studio.Host.Skills;
+using Studio.Core.Skills;
 
 namespace Studio.Host.Endpoints;
 

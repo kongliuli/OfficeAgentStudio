@@ -2,8 +2,8 @@ using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
 using DocumentFormat.OpenXml.Wordprocessing;
+using Studio.Core.GitEngine;
 using Studio.Host.Adapters.Word;
-using Studio.Host.GitEngine;
 using Studio.Host.Mcp;
 using Xunit;
 
@@ -132,7 +132,7 @@ public sealed class WordEngineTests : IDisposable
     [Fact]
     public async Task WordDocumentStore_RecordsHotAndColdTracks_AndRegistryExposes5WordTools()
     {
-        var tools = McpToolRegistry.GetTools(includeExcel: true, includeWord: true);
+        var tools = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetTools(includeExcel: true, includeWord: true);
         Assert.Equal(27, tools.Count);
         var toolNames = tools.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("word_inspect_outline", toolNames);

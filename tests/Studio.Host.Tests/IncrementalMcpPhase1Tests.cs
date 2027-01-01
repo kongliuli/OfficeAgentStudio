@@ -1,8 +1,9 @@
 using Microsoft.AspNetCore.Http;
+using Studio.Core.GitEngine;
+using Studio.Core.Mcp;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.GitEngine;
 using Studio.Host.Mcp;
 using Xunit;
 
@@ -29,10 +30,11 @@ public sealed class IncrementalMcpPhase1Tests : IDisposable
     [Fact]
     public void SuiteRouteIsolation_FiltersToolsAndBlocksCrossSuiteCalls()
     {
-        var excelTools = McpToolRegistry.GetToolsForKinds(["excel"]).Select(n => n!["name"]!.GetValue<string>()).ToList();
-        var wordTools = McpToolRegistry.GetToolsForKinds(["word"]).Select(n => n!["name"]!.GetValue<string>()).ToList();
-        var pdfTools = McpToolRegistry.GetToolsForKinds(["pdf"]).Select(n => n!["name"]!.GetValue<string>()).ToList();
-        var pptTools = McpToolRegistry.GetToolsForKinds(["ppt"]).Select(n => n!["name"]!.GetValue<string>()).ToList();
+        var registry = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry();
+        var excelTools = registry.GetToolsForKinds(["excel"]).Select(n => n!["name"]!.GetValue<string>()).ToList();
+        var wordTools = registry.GetToolsForKinds(["word"]).Select(n => n!["name"]!.GetValue<string>()).ToList();
+        var pdfTools = registry.GetToolsForKinds(["pdf"]).Select(n => n!["name"]!.GetValue<string>()).ToList();
+        var pptTools = registry.GetToolsForKinds(["ppt"]).Select(n => n!["name"]!.GetValue<string>()).ToList();
 
         Assert.Contains("excel_query_and_aggregate", excelTools);
         Assert.Contains("excel_search_and_replace", excelTools);

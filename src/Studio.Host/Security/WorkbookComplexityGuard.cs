@@ -1,15 +1,9 @@
 using System.IO.Compression;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
+using Studio.Core.Security;
 
 namespace Studio.Host.Security;
-
-public enum CircuitBreakerDecision
-{
-    Allow,
-    Warn,
-    LockReadOnly
-}
 
 public sealed record ComplexityGuardOptions(
     int NamedRangeWarnThreshold = 10,
@@ -31,13 +25,19 @@ public sealed record ComplexityAssessment(
     WorkbookComplexityMetrics Metrics,
     IReadOnlyList<string> Reasons);
 
-public sealed class WorkbookComplexityGuard
+public sealed class WorkbookComplexityGuard : IDocumentComplexityGuard
 {
     private readonly ComplexityGuardOptions _options;
 
     public WorkbookComplexityGuard(ComplexityGuardOptions? options = null)
     {
         _options = options ?? new ComplexityGuardOptions();
+    }
+
+    public DocumentComplexityAssessment InspectDocument(string filePath)
+    {
+        var assessment = Inspect(filePath);
+        return new DocumentComplexityAssessment(assessment.Decision, assessment.Reasons);
     }
 
     public ComplexityAssessment Inspect(string filePath)

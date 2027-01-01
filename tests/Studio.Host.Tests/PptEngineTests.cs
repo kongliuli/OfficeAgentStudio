@@ -1,12 +1,13 @@
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
+using Studio.Core.Bridge;
+using Studio.Core.GitEngine;
+using Studio.Core.Security;
 using Studio.Host.Adapters.Excel;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
-using Studio.Host.GitEngine;
 using Studio.Host.Mcp;
 using Studio.Host.Security;
 using Studio.Host.Workspace;
@@ -116,7 +117,8 @@ public sealed class PptEngineTests : IDisposable
     public async Task PptDocumentStore_TracksHotCold_SupportsUnifiedRollback_AndDynamicToolRegistry()
     {
         // Verify dynamic tool counts with PPT registered
-        var pptOnly = McpToolRegistry.GetToolsForKinds(["ppt"]);
+        var registry = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry();
+        var pptOnly = registry.GetToolsForKinds(["ppt"]);
         Assert.Equal(17, pptOnly.Count);
         var pptNames = pptOnly.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("ppt_inspect_deck", pptNames);
@@ -132,8 +134,8 @@ public sealed class PptEngineTests : IDisposable
         Assert.Contains("ppt_manage_tables_and_charts", pptNames);
         Assert.Contains("skill_list", pptNames);
 
-        Assert.Equal(27, McpToolRegistry.GetToolsForKinds(["pdf", "ppt"]).Count);
-        Assert.Equal(48, McpToolRegistry.GetToolsForKinds(null).Count);
+        Assert.Equal(27, registry.GetToolsForKinds(["pdf", "ppt"]).Count);
+        Assert.Equal(48, registry.GetToolsForKinds(null).Count);
 
         var dataDir = Path.Combine(_tempRoot, "ppt-data");
         var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(dataDir, "hot.db"));

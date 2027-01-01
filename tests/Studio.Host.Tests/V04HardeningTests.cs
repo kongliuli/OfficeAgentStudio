@@ -1,8 +1,8 @@
 using System.IO.Compression;
 using System.Text;
 using System.Xml;
-using Studio.Host.GitEngine;
-using Studio.Host.Security;
+using Studio.Core.GitEngine;
+using Studio.Core.Security;
 using Xunit;
 
 namespace Studio.Host.Tests;

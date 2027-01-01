@@ -2,12 +2,15 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
+using Studio.Core.Bridge;
+using Studio.Core.GitEngine;
+using Studio.Core.Mcp;
+using Studio.Core.Security;
+using Studio.Core.Workspace;
 using Studio.Host.Adapters.Excel;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
-using Studio.Host.GitEngine;
 using Studio.Host.Mcp;
 using Studio.Host.Security;
 using Studio.Host.Workspace;
@@ -256,7 +259,7 @@ public sealed class PdfDeepEngineTests : IDisposable
     [Fact]
     public async Task McpDeepPdfTools_RedactRequiresApproval_AndRenderImageDegradesGracefully()
     {
-        var pdfTools = McpToolRegistry.GetToolsForKinds(["pdf"])
+        var pdfTools = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetToolsForKinds(["pdf"])
             .Select(t => t!["name"]!.GetValue<string>())
             .ToHashSet(StringComparer.Ordinal);
         Assert.Contains("pdf_export_baked", pdfTools);
@@ -278,7 +281,7 @@ public sealed class PdfDeepEngineTests : IDisposable
             hotEngine,
             coldRepo);
 
-        var executor = new StudioMcpToolExecutor(
+        var executor = StudioHostMcpExtensions.CreateFullSuiteExecutor(
             new WorkspaceStateRegistry("ws-pdf-deep", "filing-q4-01"),
             catalog,
             hotEngine,
