@@ -6,7 +6,14 @@ public sealed record WordInlineSegment(
     string? RevisionId = null,
     string? Author = null,
     bool Bold = false,
-    bool Italic = false);
+    bool Italic = false,
+    bool Underline = false,
+    bool Strike = false,
+    string? ColorHex = null,
+    double? FontSizePt = null,
+    string? FontName = null,
+    string? HighlightColor = null,
+    string? LinkUrl = null);
 
 public sealed record WordBlockRecord(
     string BlockId,
@@ -15,7 +22,12 @@ public sealed record WordBlockRecord(
     string? StyleId,
     string PlainText,
     string ContentHash,
-    IReadOnlyList<WordInlineSegment> Segments);
+    IReadOnlyList<WordInlineSegment> Segments,
+    string? Alignment = null,
+    string? ListKind = null,
+    int? ListLevel = null,
+    string? ShadingHex = null,
+    bool HasImage = false);
 
 public sealed record WordRevisionSummary(
     string RevisionId,
@@ -41,10 +53,36 @@ public sealed record WordOutlineResult(
     IReadOnlyList<WordRevisionSummary> PendingRevisions,
     IReadOnlyList<WordCommentSummary> Comments);
 
+public sealed record WordHeaderFooterInfo(
+    string? HeaderText,
+    string? FooterText,
+    bool HasPageNumber);
+
+public sealed record WordPageSetupInfo(
+    string PageSize,
+    string Orientation,
+    double MarginTopIn,
+    double MarginBottomIn,
+    double MarginLeftIn,
+    double MarginRightIn);
+
+public sealed record WordDocumentPropertiesInfo(
+    string? Title,
+    string? Subject,
+    string? Creator,
+    string? Keywords,
+    int WordCount,
+    int ParagraphCount,
+    int TableCount,
+    int ImageCount);
+
 public sealed record WordProjectionResult(
     IReadOnlyList<WordBlockRecord> Blocks,
     IReadOnlyList<WordRevisionSummary> PendingRevisions,
-    IReadOnlyList<WordCommentSummary> Comments);
+    IReadOnlyList<WordCommentSummary> Comments,
+    WordPageSetupInfo? PageSetup = null,
+    WordHeaderFooterInfo? HeaderFooter = null,
+    WordDocumentPropertiesInfo? Properties = null);
 
 public sealed record WordProposeEditRequest(
     string BlockId,
@@ -104,3 +142,103 @@ public sealed record WordInsertStructureResult(
     string? AnchorBlockId,
     string Position,
     int InsertedElements);
+
+public sealed record WordFormatBlocksRequest(
+    IReadOnlyList<string> BlockIds,
+    string? StyleId = null,
+    string? Alignment = null,
+    string? ListKind = null,
+    int? ListLevel = null,
+    bool? Bold = null,
+    bool? Italic = null,
+    bool? Underline = null,
+    bool? Strike = null,
+    double? FontSizePt = null,
+    string? ColorHex = null,
+    string? FontName = null,
+    string? ShadingHex = null,
+    double? SpaceBeforePt = null,
+    double? SpaceAfterPt = null,
+    double? LineSpacing = null,
+    string Author = "agent:mcp");
+
+public sealed record WordFormatBlocksResult(
+    int UpdatedCount,
+    IReadOnlyList<string> UpdatedBlockIds);
+
+public sealed record WordManageTableRequest(
+    string Action,
+    string? TableId = null,
+    int? RowIndex = null,
+    int? ColumnIndex = null,
+    int? EndRowIndex = null,
+    int? EndColumnIndex = null,
+    string? CellText = null,
+    IReadOnlyList<string>? RowValues = null,
+    IReadOnlyList<string>? ColumnValues = null,
+    string? BorderColorHex = null,
+    string? HeaderFillHex = null,
+    bool? BoldHeader = null,
+    IReadOnlyList<double>? ColumnWidthsIn = null,
+    string Author = "agent:mcp");
+
+public sealed record WordManageTableResult(
+    string Action,
+    string TableId,
+    int RowCount,
+    int ColumnCount,
+    string Summary,
+    IReadOnlyList<IReadOnlyList<string>>? PreviewRows = null);
+
+public sealed record WordManageSectionsRequest(
+    string Action,
+    string? HeaderText = null,
+    string? FooterText = null,
+    bool? IncludePageNumber = null,
+    string? PageSize = null,
+    string? Orientation = null,
+    double? MarginTopIn = null,
+    double? MarginBottomIn = null,
+    double? MarginLeftIn = null,
+    double? MarginRightIn = null,
+    string? Title = null,
+    string? Subject = null,
+    string? Creator = null,
+    string? Keywords = null,
+    IReadOnlyList<string>? DeleteBlockIds = null,
+    string? CommentId = null,
+    string? ReplyText = null,
+    string Author = "agent:mcp");
+
+public sealed record WordManageSectionsResult(
+    string Action,
+    string Summary,
+    int DeletedCount = 0,
+    WordPageSetupInfo? PageSetup = null,
+    WordHeaderFooterInfo? HeaderFooter = null,
+    WordDocumentPropertiesInfo? Properties = null,
+    string? Markdown = null);
+
+public sealed record WordInsertMediaRequest(
+    string Base64Data,
+    string? ContentType = null,
+    string? AnchorBlockId = null,
+    string Position = "after",
+    double? WidthIn = null,
+    double? HeightIn = null,
+    string? AltText = null,
+    string? Caption = null,
+    string Author = "agent:mcp");
+
+public sealed record WordInsertMediaResult(
+    string BlockId,
+    string ContentType,
+    double WidthIn,
+    double HeightIn,
+    int InsertedElements);
+
+public sealed record WordMarkdownExportResult(
+    string DocumentId,
+    int BlockCount,
+    int WordCount,
+    string Markdown);

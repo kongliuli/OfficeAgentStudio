@@ -139,7 +139,15 @@ function createMockUniver() {
           setFontColor: (v) => { ensureCell(bounds.startRow, bounds.startColumn).s = { ...(ensureCell(bounds.startRow, bounds.startColumn).s || {}), cl: { rgb: v } }; },
           setBackgroundColor: (v) => { ensureCell(bounds.startRow, bounds.startColumn).s = { ...(ensureCell(bounds.startRow, bounds.startColumn).s || {}), bg: { rgb: v } }; },
           setNumberFormat: (v) => { ensureCell(bounds.startRow, bounds.startColumn).s = { ...(ensureCell(bounds.startRow, bounds.startColumn).s || {}), n: { pattern: v } }; },
-          setHorizontalAlignment: (v) => { ensureCell(bounds.startRow, bounds.startColumn).s = { ...(ensureCell(bounds.startRow, bounds.startColumn).s || {}), ht: v === 'center' ? 2 : (v === 'right' ? 3 : 1) }; },
+          setHorizontalAlignment: (v) => {
+            if (v !== 'left' && v !== 'center' && v !== 'normal') {
+              throw new Error(`Invalid horizontal alignment: ${v}`);
+            }
+            ensureCell(bounds.startRow, bounds.startColumn).s = {
+              ...(ensureCell(bounds.startRow, bounds.startColumn).s || {}),
+              ht: v === 'center' ? 2 : (v === 'normal' ? 3 : 1)
+            };
+          },
           setWrap: (v) => { ensureCell(bounds.startRow, bounds.startColumn).s = { ...(ensureCell(bounds.startRow, bounds.startColumn).s || {}), tb: v ? 3 : 1 }; },
           setFontSize: (v) => { ensureCell(bounds.startRow, bounds.startColumn).s = { ...(ensureCell(bounds.startRow, bounds.startColumn).s || {}), fs: v }; },
           merge: () => {
@@ -334,4 +342,13 @@ await bridge.handleRawMessage(JSON.stringify({ method: 'canvas_cursors_sync', pa
 assert.equal(syncEvents.length, 1);
 console.log('[PASS] canvas_cursors_sync WebSocket push handler');
 
-console.log('ALL 10 EXCEL BRIDGE UNIT CHECKS PASSED.');
+// 11. horizontal_align='right' compatibility fallback for Univer bundle typo ('normal' -> RIGHT)
+const alignRes = await bridge.applyEdits({
+  sheet_name: 'Report',
+  edits: [{ a1: 'B2', style: { horizontal_align: 'right' } }]
+});
+assert.equal(alignRes.status, 'ok');
+assert.equal(reportSheet._state.cellData['1']['1'].s.ht, 3);
+console.log('[PASS] horizontal_align=right Univer fallback compatibility');
+
+console.log('ALL 11 EXCEL BRIDGE UNIT CHECKS PASSED.');

@@ -5,14 +5,14 @@ import {
   UniverSheetsCorePreset,
   UniverPresetSheetsCoreZhCN
 } from './vendor/univer-sheets-bundle.mjs';
-import { UniverCanvasBridge } from './univer-bridge.js?v=2.0.0';
-import { WordRevisionViewer } from './adapters/word-viewer.js?v=2.0.0';
-import { PdfCanvasViewer } from './adapters/pdf-viewer.js?v=2.0.0';
-import { PptDeckViewer } from './adapters/ppt-viewer.js?v=2.0.0';
-import { AgentMotionReplayEngine } from './replay-engine.js?v=2.0.0';
-import { renderLayerFsGitGraph } from './git-layer-graph.js?v=2.0.0';
-import { SkillsPanelController } from './skills-panel.js?v=2.0.0';
-import { t, getLocale, toggleLocale, applyI18nToDom } from './i18n.js?v=2.0.0';
+import { UniverCanvasBridge } from './univer-bridge.js?v=2.1.1';
+import { WordRevisionViewer } from './adapters/word-viewer.js?v=2.1.1';
+import { PdfCanvasViewer } from './adapters/pdf-viewer.js?v=2.1.1';
+import { PptDeckViewer } from './adapters/ppt-viewer.js?v=2.1.1';
+import { AgentMotionReplayEngine } from './replay-engine.js?v=2.1.1';
+import { renderLayerFsGitGraph } from './git-layer-graph.js?v=2.1.1';
+import { SkillsPanelController } from './skills-panel.js?v=2.1.1';
+import { t, getLocale, toggleLocale, applyI18nToDom } from './i18n.js?v=2.1.1';
 
 function getAppMeta(kind) {
   const base = {

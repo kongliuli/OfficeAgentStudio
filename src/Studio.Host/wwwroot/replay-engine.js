@@ -1,6 +1,6 @@
 // src/Studio.Host/wwwroot/replay-engine.js
 // Unified Multi-Cursor Presence Engine + Agent Ghost Pointer + Step Replay Engine
-import { t } from './i18n.js?v=2.0.0';
+import { t } from './i18n.js?v=2.1.1';
 
 const CURSOR_PALETTE = [
   '#4F46E5', '#059669', '#D97706', '#DC2626',

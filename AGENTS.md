@@ -7,7 +7,7 @@
 - **后端**：.NET 10 (`src/Studio.Host`)，SQLite 热轨快照（`.officegit`）+ 原生 Git 冷轨归档，对外暴露 Streamable HTTP 与 `--stdio` MCP 双传输模式。
 - **前端**：零构建原生 ES Module（`src/Studio.Host/wwwroot`），禁止引入需要打包编译的框架或构建链。
 - **严格 CSP**：禁止使用内联事件处理器（`onclick=`、`onerror=`、`onload=` 等）与危险内联脚本，所有事件统一在 JS 模块中绑定。
-- **静态资源版本**：静态 JS/CSS 引用统一保持相同的 `?v=<version>` 查询参数（当前为 `?v=2.0.0`），避免浏览器缓存混载。
+- **静态资源版本**：静态 JS/CSS 引用统一保持相同的 `?v=<version>` 查询参数（当前为 `?v=2.1.1`），避免浏览器缓存混载。
 - **双语 i18n**：新增或修改任何用户可见文案时，同步更新 `src/Studio.Host/wwwroot/i18n.js` 的 `zh-CN` 与 `en-US` 词条。
 
 ## Code-Done = Docs-Synced（代码完成同步提供文档更新）

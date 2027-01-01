@@ -186,7 +186,7 @@ public sealed partial class StudioMcpToolExecutor
             }
             else if (toolName.StartsWith("word_", StringComparison.Ordinal))
             {
-                result = await ExecuteWordAsync(toolName, workspaceId, branchId, documentId, args, ct);
+                result = await ExecuteWordAsync(toolName, workspaceId, branchId, documentId, args, approvalId, ct);
             }
             else if (toolName.StartsWith("pdf_", StringComparison.Ordinal))
             {
@@ -412,8 +412,15 @@ public sealed partial class StudioMcpToolExecutor
         string branchId,
         string documentId,
         JsonElement args,
+        string approvalId,
         CancellationToken ct)
     {
+        var deepResult = await TryExecuteWordDeepToolAsync(toolName, workspaceId, branchId, documentId, args, approvalId, ct);
+        if (deepResult is not null)
+        {
+            return deepResult;
+        }
+
         object structured = toolName switch
         {
             "word_inspect_outline" => await _wordStore.InspectOutlineAsync(documentId, ct),

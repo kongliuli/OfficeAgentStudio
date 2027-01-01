@@ -14,7 +14,7 @@ public sealed class OpenXmlWordEngine
         using var doc = WordprocessingDocument.Open(docxPath, isEditable: false);
         var body = GetRequiredBody(doc);
 
-        var blocks = ExtractAllBlocks(body, out var tableCount);
+        var blocks = ExtractAllBlocks(body, out var tableCount, doc);
         var headings = blocks.Where(b => b.HeadingLevel.HasValue).ToList();
         var revisions = ExtractRevisions(body);
         var comments = ExtractComments(doc, body);
@@ -38,7 +38,7 @@ public sealed class OpenXmlWordEngine
         using var doc = WordprocessingDocument.Open(docxPath, isEditable: false);
         var body = GetRequiredBody(doc);
 
-        var blocks = ExtractAllBlocks(body, out _);
+        var blocks = ExtractAllBlocks(body, out _, doc);
         var startIndex = 0;
 
         if (!string.IsNullOrWhiteSpace(startBlockId))
@@ -59,11 +59,14 @@ public sealed class OpenXmlWordEngine
         using var doc = WordprocessingDocument.Open(docxPath, isEditable: false);
         var body = GetRequiredBody(doc);
 
-        var blocks = ExtractAllBlocks(body, out _);
+        var blocks = ExtractAllBlocks(body, out _, doc);
         var revisions = ExtractRevisions(body);
         var comments = ExtractComments(doc, body);
+        var pageSetup = WordDeepEngine.InspectPageSetup(doc);
+        var headerFooter = WordDeepEngine.InspectHeaderFooter(doc);
+        var properties = WordDeepEngine.InspectDocumentProperties(doc);
 
-        return new WordProjectionResult(blocks, revisions, comments);
+        return new WordProjectionResult(blocks, revisions, comments, pageSetup, headerFooter, properties);
     }
 
     public WordSearchReplaceResult SearchAndReplace(
@@ -181,21 +184,31 @@ public sealed class OpenXmlWordEngine
                 {
                     throw new ArgumentException("table_rows must contain at least one row when kind='table'.");
                 }
+                var maxCols = Math.Max(1, rows.Max(r => r.Count));
+                var colWidthTwips = Math.Max(1200, 9360 / maxCols).ToString();
+                var grid = new TableGrid();
+                for (var c = 0; c < maxCols; c++)
+                {
+                    grid.AppendChild(new GridColumn { Width = colWidthTwips });
+                }
+
                 var tbl = new Table(
                     new TableProperties(
                         new TableBorders(
                             new TopBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
-                            new BottomBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
                             new LeftBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
+                            new BottomBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
                             new RightBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
                             new InsideHorizontalBorder { Val = BorderValues.Single, Size = 4, Color = "E2E8F0" },
-                            new InsideVerticalBorder { Val = BorderValues.Single, Size = 4, Color = "E2E8F0" })));
+                            new InsideVerticalBorder { Val = BorderValues.Single, Size = 4, Color = "E2E8F0" })),
+                    grid);
 
                 for (var r = 0; r < rows.Count; r++)
                 {
                     var tr = new TableRow();
-                    foreach (var cellText in rows[r])
+                    for (var c = 0; c < maxCols; c++)
                     {
+                        var cellText = c < rows[r].Count ? rows[r][c] : string.Empty;
                         var run = r == 0
                             ? new Run(new RunProperties(new Bold()), new Text(cellText ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve })
                             : new Run(new Text(cellText ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve });
@@ -563,7 +576,7 @@ public sealed class OpenXmlWordEngine
         return new WordResolveRevisionsResult(acceptedCount, rejectedCount, resolvedIds);
     }
 
-    private static List<WordBlockRecord> ExtractAllBlocks(Body body, out int tableCount)
+    internal static List<WordBlockRecord> ExtractAllBlocks(Body body, out int tableCount, WordprocessingDocument? doc = null)
     {
         var blocks = new List<WordBlockRecord>();
         var pIndex = 0;
@@ -576,7 +589,7 @@ public sealed class OpenXmlWordEngine
                 pIndex++;
                 var blockId = $"p_{pIndex:D3}";
                 var kind = DetectHeadingLevel(p).HasValue ? "heading" : "paragraph";
-                blocks.Add(BuildBlockRecord(blockId, kind, p));
+                blocks.Add(BuildBlockRecord(blockId, kind, p, doc));
             }
             else if (element is Table table)
             {
@@ -595,7 +608,7 @@ public sealed class OpenXmlWordEngine
                             var blockId = cellParagraphs.Count == 1
                                 ? $"tbl_{tIndex:D3}_r{rIndex}_c{cIndex}"
                                 : $"tbl_{tIndex:D3}_r{rIndex}_c{cIndex}_p{cp + 1}";
-                            blocks.Add(BuildBlockRecord(blockId, "table_cell", cellParagraphs[cp]));
+                            blocks.Add(BuildBlockRecord(blockId, "table_cell", cellParagraphs[cp], doc));
                         }
                     }
                 }
@@ -606,7 +619,7 @@ public sealed class OpenXmlWordEngine
         return blocks;
     }
 
-    private static (Paragraph Paragraph, string Kind) LocateParagraphByBlockId(Body body, string blockId)
+    internal static (Paragraph Paragraph, string Kind) LocateParagraphByBlockId(Body body, string blockId)
     {
         var pIndex = 0;
         var tIndex = 0;
@@ -651,10 +664,11 @@ public sealed class OpenXmlWordEngine
         throw new KeyNotFoundException($"Block '{blockId}' does not exist in document.");
     }
 
-    private static WordBlockRecord BuildBlockRecord(string blockId, string kind, Paragraph paragraph)
+    internal static WordBlockRecord BuildBlockRecord(string blockId, string kind, Paragraph paragraph, WordprocessingDocument? doc = null)
     {
         var segments = new List<WordInlineSegment>();
         var visibleSb = new StringBuilder();
+        var mainPart = doc?.MainDocumentPart;
 
         foreach (var child in paragraph.ChildElements)
         {
@@ -662,17 +676,69 @@ public sealed class OpenXmlWordEngine
             {
                 var text = ExtractNormalRunText(run);
                 if (text.Length == 0) continue;
-                var (bold, italic) = ExtractRunFormatting(run.RunProperties);
-                segments.Add(new WordInlineSegment("text", text, Bold: bold, Italic: italic));
+                var fmt = ExtractRichRunFormatting(run.RunProperties);
+                segments.Add(new WordInlineSegment(
+                    "text",
+                    text,
+                    Bold: fmt.Bold,
+                    Italic: fmt.Italic,
+                    Underline: fmt.Underline,
+                    Strike: fmt.Strike,
+                    ColorHex: fmt.ColorHex,
+                    FontSizePt: fmt.FontSizePt,
+                    FontName: fmt.FontName,
+                    HighlightColor: fmt.HighlightColor));
                 visibleSb.Append(text);
+            }
+            else if (child is Hyperlink hyperlink)
+            {
+                string? linkUrl = null;
+                if (hyperlink.Id?.Value is { Length: > 0 } relId && mainPart is not null)
+                {
+                    linkUrl = mainPart.HyperlinkRelationships
+                        .FirstOrDefault(r => string.Equals(r.Id, relId, StringComparison.Ordinal))
+                        ?.Uri?.ToString();
+                }
+
+                foreach (var hRun in hyperlink.Elements<Run>())
+                {
+                    var text = ExtractNormalRunText(hRun);
+                    if (text.Length == 0) continue;
+                    var fmt = ExtractRichRunFormatting(hRun.RunProperties);
+                    segments.Add(new WordInlineSegment(
+                        "link",
+                        text,
+                        Bold: fmt.Bold,
+                        Italic: fmt.Italic,
+                        Underline: fmt.Underline || linkUrl is not null,
+                        Strike: fmt.Strike,
+                        ColorHex: fmt.ColorHex ?? "#0B57D0",
+                        FontSizePt: fmt.FontSizePt,
+                        FontName: fmt.FontName,
+                        HighlightColor: fmt.HighlightColor,
+                        LinkUrl: linkUrl));
+                    visibleSb.Append(text);
+                }
             }
             else if (child is InsertedRun ins)
             {
                 var text = string.Concat(ins.Descendants<Text>().Select(t => t.Text));
                 if (text.Length == 0) continue;
                 var firstRun = ins.Elements<Run>().FirstOrDefault();
-                var (bold, italic) = ExtractRunFormatting(firstRun?.RunProperties);
-                segments.Add(new WordInlineSegment("ins", text, ins.Id?.Value, ins.Author?.Value, bold, italic));
+                var fmt = ExtractRichRunFormatting(firstRun?.RunProperties);
+                segments.Add(new WordInlineSegment(
+                    "ins",
+                    text,
+                    ins.Id?.Value,
+                    ins.Author?.Value,
+                    fmt.Bold,
+                    fmt.Italic,
+                    fmt.Underline,
+                    fmt.Strike,
+                    fmt.ColorHex,
+                    fmt.FontSizePt,
+                    fmt.FontName,
+                    fmt.HighlightColor));
                 visibleSb.Append(text);
             }
             else if (child is DeletedRun del)
@@ -680,15 +746,45 @@ public sealed class OpenXmlWordEngine
                 var text = string.Concat(del.Descendants<DeletedText>().Select(t => t.Text));
                 if (text.Length == 0) continue;
                 var firstRun = del.Elements<Run>().FirstOrDefault();
-                var (bold, italic) = ExtractRunFormatting(firstRun?.RunProperties);
-                segments.Add(new WordInlineSegment("del", text, del.Id?.Value, del.Author?.Value, bold, italic));
+                var fmt = ExtractRichRunFormatting(firstRun?.RunProperties);
+                segments.Add(new WordInlineSegment(
+                    "del",
+                    text,
+                    del.Id?.Value,
+                    del.Author?.Value,
+                    fmt.Bold,
+                    fmt.Italic,
+                    fmt.Underline,
+                    fmt.Strike,
+                    fmt.ColorHex,
+                    fmt.FontSizePt,
+                    fmt.FontName,
+                    fmt.HighlightColor));
             }
         }
 
         var plainText = visibleSb.ToString();
         var hashInput = string.Join('|', segments.Select(s => $"{s.Kind}:{s.RevisionId}:{s.Text}"));
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hashInput)))[..12].ToLowerInvariant();
-        var styleId = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
+        var pPr = paragraph.ParagraphProperties;
+        var styleId = pPr?.ParagraphStyleId?.Val?.Value;
+
+        string? alignment = null;
+        if (pPr?.Justification?.Val?.Value is { } jc)
+        {
+            if (jc == JustificationValues.Center) alignment = "center";
+            else if (jc == JustificationValues.Right || jc == JustificationValues.End) alignment = "right";
+            else if (jc == JustificationValues.Both) alignment = "justify";
+            else if (jc == JustificationValues.Left || jc == JustificationValues.Start) alignment = "left";
+        }
+
+        var (listKind, listLevel) = doc is not null
+            ? WordDeepEngine.ResolveParagraphListInfo(doc, paragraph)
+            : (null, null);
+
+        var rawFill = WordDeepEngine.NormalizeHexOrNull(pPr?.Shading?.Fill?.Value);
+        var shadingHex = rawFill is not null ? $"#{rawFill}" : null;
+        var hasImage = paragraph.Descendants<Drawing>().Any();
 
         return new WordBlockRecord(
             blockId,
@@ -697,7 +793,12 @@ public sealed class OpenXmlWordEngine
             styleId,
             plainText,
             hash,
-            segments);
+            segments,
+            alignment,
+            listKind,
+            listLevel,
+            shadingHex,
+            hasImage);
     }
 
     private static List<WordRevisionSummary> ExtractRevisions(Body body)
@@ -834,30 +935,71 @@ public sealed class OpenXmlWordEngine
     private static string ExtractNormalRunText(Run run) =>
         string.Concat(run.Elements<Text>().Select(t => t.Text));
 
-    private static (bool Bold, bool Italic) ExtractRunFormatting(RunProperties? rPr)
+    private readonly record struct RichRunFormatting(
+        bool Bold,
+        bool Italic,
+        bool Underline,
+        bool Strike,
+        string? ColorHex,
+        double? FontSizePt,
+        string? FontName,
+        string? HighlightColor);
+
+    private static RichRunFormatting ExtractRichRunFormatting(RunProperties? rPr)
     {
-        if (rPr is null) return (false, false);
+        if (rPr is null) return default;
         var bold = rPr.Bold is not null && (rPr.Bold.Val is null || rPr.Bold.Val.Value);
         var italic = rPr.Italic is not null && (rPr.Italic.Val is null || rPr.Italic.Val.Value);
-        return (bold, italic);
+        var underline = rPr.Underline?.Val?.Value is { } uVal && uVal != UnderlineValues.None;
+        var strike = rPr.Strike is not null && (rPr.Strike.Val is null || rPr.Strike.Val.Value);
+
+        var normHex = WordDeepEngine.NormalizeHexOrNull(rPr.Color?.Val?.Value);
+        var colorHex = normHex is not null ? $"#{normHex}" : null;
+
+        double? fontSizePt = null;
+        if (int.TryParse(rPr.FontSize?.Val?.Value, out var halfPt) && halfPt > 0)
+        {
+            fontSizePt = halfPt / 2.0;
+        }
+
+        var fontName = rPr.RunFonts?.Ascii?.Value
+                       ?? rPr.RunFonts?.EastAsia?.Value
+                       ?? rPr.RunFonts?.HighAnsi?.Value;
+        var highlight = rPr.Highlight?.Val?.Value.ToString();
+
+        return new RichRunFormatting(bold, italic, underline, strike, colorHex, fontSizePt, fontName, highlight);
     }
 
     private static int? DetectHeadingLevel(Paragraph p)
     {
-        var styleId = p.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
-        if (string.IsNullOrWhiteSpace(styleId)) return null;
-
-        if (styleId.StartsWith("Heading", StringComparison.OrdinalIgnoreCase) &&
-            int.TryParse(styleId["Heading".Length..], out var level) &&
-            level is >= 1 and <= 6)
+        var pPr = p.ParagraphProperties;
+        var styleId = pPr?.ParagraphStyleId?.Val?.Value;
+        if (!string.IsNullOrWhiteSpace(styleId))
         {
-            return level;
+            var trimmed = styleId.Trim();
+            if (trimmed.StartsWith("Heading", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(trimmed["Heading".Length..].Trim(), out var level) &&
+                level is >= 1 and <= 6)
+            {
+                return level;
+            }
+            if (trimmed.StartsWith("标题", StringComparison.Ordinal) &&
+                int.TryParse(trimmed["标题".Length..].Trim(), out var zhLevel) &&
+                zhLevel is >= 1 and <= 6)
+            {
+                return zhLevel;
+            }
+        }
+
+        if (pPr?.OutlineLevel?.Val?.Value is { } outlineLvl && outlineLvl is >= 0 and <= 5)
+        {
+            return outlineLvl + 1;
         }
 
         return null;
     }
 
-    private static int GetNextId(WordprocessingDocument doc)
+    internal static int GetNextId(WordprocessingDocument doc)
     {
         var maxId = 0;
         var body = doc.MainDocumentPart?.Document?.Body;
@@ -948,11 +1090,11 @@ public sealed class OpenXmlWordEngine
         return restored;
     }
 
-    private static Body GetRequiredBody(WordprocessingDocument doc) =>
+    internal static Body GetRequiredBody(WordprocessingDocument doc) =>
         doc.MainDocumentPart?.Document?.Body
         ?? throw new InvalidDataException("Invalid DOCX: missing MainDocumentPart or Body.");
 
-    private static void EnsureFileExists(string docxPath)
+    internal static void EnsureFileExists(string docxPath)
     {
         if (!File.Exists(docxPath))
         {

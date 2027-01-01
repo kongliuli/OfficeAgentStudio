@@ -11,6 +11,7 @@ public static partial class McpToolRegistry
     private static readonly Lazy<JsonArray> CachedPptTools = new(BuildPptTools);
 
     static partial void AppendSkillTools(JsonArray target);
+    static partial void AppendWordDeepTools(JsonArray target);
     static partial void AppendPdfDeepTools(JsonArray target);
     static partial void AppendPptDeepTools(JsonArray target);
 
@@ -40,6 +41,7 @@ public static partial class McpToolRegistry
             {
                 result.Add(node!.DeepClone());
             }
+            AppendWordDeepTools(result);
         }
 
         if (includePdf)

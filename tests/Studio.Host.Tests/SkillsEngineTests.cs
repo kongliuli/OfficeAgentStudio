@@ -194,7 +194,7 @@ public sealed class SkillsEngineTests : IDisposable
 
         var names = all.Select(s => s.Metadata.Name).OrderBy(n => n, StringComparer.Ordinal).ToList();
         Assert.Equal<string>(
-            ["pdf-contract-review", "pdf-deep-analysis", "ppt-deck-builder", "ppt-polish-and-audit"],
+            ["excel-sheet-organizer", "pdf-contract-review", "pdf-deep-analysis", "ppt-deck-builder", "ppt-polish-and-audit", "word-contract-redline", "word-report-formatter"],
             names);
 
         var pdfAnalysis = catalog.LoadSkill("pdf-deep-analysis");
@@ -218,6 +218,47 @@ public sealed class SkillsEngineTests : IDisposable
         var polish = catalog.LoadSkill("ppt-polish-and-audit");
         Assert.Equal(14, polish.Metadata.MaxRounds);
         Assert.Contains("ppt_read_slides_batch", polish.Metadata.RecommendedTools);
+    }
+
+    [Fact]
+    public void CommunityExternalSkills_MountCleanlyWithReferencesAndAppInference()
+    {
+        var builtinDir = ResolveBuiltinSkillsDir();
+        var communityDir = Path.Combine(AppContext.BaseDirectory, "skills", "community");
+        Assert.True(Directory.Exists(communityDir), $"Community skills dir not found: {communityDir}");
+
+        var workspace = Path.Combine(_tempRoot, "workspace-ext");
+        var stateFile = Path.Combine(_tempRoot, "state-ext.json");
+        var catalog = new SkillCatalogService(builtinDir, workspace, stateFile, [communityDir]);
+
+        var all = catalog.ListSkills(includeDisabled: true);
+        var externalNames = all.Where(s => s.Source == "external")
+            .Select(s => s.Metadata.Name)
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToList();
+
+        Assert.Equal<string>(
+            ["doc-coauthoring", "docx", "invoice-organizer", "pdf", "pptx", "xlsx"],
+            externalNames);
+
+        var pdf = catalog.LoadSkill("pdf");
+        Assert.Equal("external", pdf.Source);
+        var pdfEntry = all.Single(s => s.Metadata.Name == "pdf");
+        Assert.Contains("references/FORMS.md", pdfEntry.References);
+        Assert.Contains("references/REFERENCE.md", pdfEntry.References);
+
+        var pdfForms = catalog.LoadSkill("pdf", "references/FORMS.md");
+        Assert.False(string.IsNullOrWhiteSpace(pdfForms.Content));
+
+        var excelFiltered = catalog.ListSkills(["excel"], includeDisabled: false)
+            .Select(s => s.Metadata.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("excel-sheet-organizer", excelFiltered);
+        Assert.Contains("xlsx", excelFiltered);
+        Assert.Contains("invoice-organizer", excelFiltered);
+        Assert.DoesNotContain("docx", excelFiltered);
+        Assert.DoesNotContain("pptx", excelFiltered);
+        Assert.DoesNotContain("pdf", excelFiltered);
     }
 
     [Theory]

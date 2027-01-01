@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <Content Include="Skills\builtin\**\*" LinkBase="skills\builtin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Skills\community\**\*" LinkBase="skills\community" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

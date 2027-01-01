@@ -1,14 +1,14 @@
-# Office Agent Studio (v2.0) — 真实 Agent 接入与实战验收指南
+# Office Agent Studio (v2.1) — 真实 Agent 接入与实战验收指南
 
-## 0. 独立套件端点与工具总览（共 44 个 MCP 工具）
+## 0. 独立套件端点与工具总览（共 48 个 MCP 工具）
 
 | 端点 | 工具数 | 组成说明 |
 | :--- | ---: | :--- |
 | `/mcp/excel` | 16 | 4 共享 + 2 Skills + 10 Excel（含 `excel_write_table`、`excel_transform_range`、多光标聚焦） |
-| `/mcp/word` | 13 | 4 共享 + 2 Skills + 7 Word（原生修订、批注、查找替换、章节/表格插入） |
+| `/mcp/word` | 17 | 4 共享 + 2 Skills + 11 Word（含 `word_format_blocks`、`word_manage_table`、`word_manage_sections`、`word_insert_media`） |
 | `/mcp/pdf` | 16 | 4 共享 + 2 Skills + 10 PDF（物理烘焙导出、页面管理/脱敏、AcroForm、表格提取、视觉读页） |
 | `/mcp/ppt` | 17 | 4 共享 + 2 Skills + 11 PPT（母版建页、形状/媒体管理、表格与原生 OOXML 图表） |
-| `/mcp` | 44 | 全量兼容入口（支持 Streamable HTTP 与 `--stdio` 代理） |
+| `/mcp` | 48 | 全量兼容入口（支持 Streamable HTTP 与 `--stdio` 代理） |
 
 ## 1. 接入本地 Magpie 网关（`localhost:3425`）
 
@@ -67,14 +67,14 @@ args = [
 ## 3. 真实 Agent 高频单文档实战验收清单
 
 1. **Agent Skills 渐进式披露**：
-   - 调用 `skill_list` 确认返回 4 套内置 Skill（`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`），再调用 `skill_load` 加载正文与引用文档；或在对话输入 `/pdf-deep-analysis` 显式激活。
+   - 调用 `skill_list` 确认返回 **13** 套可用 Skill（7 套内置：`excel-sheet-organizer`、`word-contract-redline`、`word-report-formatter`、`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`；6 套外部挂载 GitHub 社区 Skill：`xlsx`、`docx`、`pptx`、`pdf`、`doc-coauthoring`、`invoice-organizer`），再调用 `skill_load` 加载正文与引用文档（如 `pdf` 的 `references/FORMS.md`）；或在对话输入 `/excel-sheet-organizer`、`/xlsx`、`/word-contract-redline` 显式激活。
 2. **Excel 报表清洗、多光标与公式自愈**：
    - 在顶部工具栏导入真实 `.xlsx`，验证 `WorkbookComplexityGuard` 状态与只读锁定提示。
    - 让 Agent 调用 `excel_inspect_workbook` → `excel_write_table` / `excel_apply_edits` / `excel_transform_range` → `excel_audit_formulas`，配合 `workspace_focus_viewport`（支持 `cursor_id` / `agent_name` / `color` / `action`）观察多光标 HUD 与选区框。
    - 触发删除行列（`excel_modify_structure`）时验证弹出 SEP-2322 人机审批卡片，点击「批准」后放行。
-3. **Word 合同原生修订与回滚**：
-   - 上传本地 `.docx` 并在顶部切换至「Word 修订视图」。
-   - 让 Agent 调用 `word_inspect_outline` → `word_propose_edit` → `word_manage_comments`，检查红删绿增渲染与右侧审批卡片。
+3. **Word 合同原生修订、深度排版与回滚**：
+   - 上传本地 `.docx` 并在顶部切换至「Word 修订视图」，确认左侧大纲导航、快捷排版栏、页眉页脚/字数徽章与 Markdown 预览弹窗正常。
+   - 让 Agent 调用 `word_inspect_outline` → `word_propose_edit` → `word_format_blocks` → `word_manage_table` → `word_manage_sections`（页眉页脚/页面设置/批注回复删除/Markdown 导出）→ `word_insert_media`；执行 `delete_table` 或 `delete_blocks` 会触发 SEP-2322 审批。
    - 在左侧时间轴对比两个 Commit 的语义 Diff，点击历史节点验证 `.docx` 从冷轨回滚还原。
 4. **PDF 财报阅读、物理写回与脱敏**：
    - 上传本地 `.pdf` 并切换至「PDF 阅读画布」，确认懒渲染、可选中文本层与书签大纲。

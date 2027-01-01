@@ -20,6 +20,7 @@ public sealed class WordDocumentStore
 
     private readonly string _docsRoot;
     private readonly OpenXmlWordEngine _engine;
+    private readonly WordDeepEngine _deepEngine;
     private readonly SqliteHotSnapshotEngine _hotEngine;
     private readonly NativeGitColdRepository _coldRepo;
     private readonly DocumentLockRegistry _locks;
@@ -29,11 +30,13 @@ public sealed class WordDocumentStore
         OpenXmlWordEngine engine,
         SqliteHotSnapshotEngine hotEngine,
         NativeGitColdRepository coldRepo,
-        DocumentLockRegistry? locks = null)
+        DocumentLockRegistry? locks = null,
+        WordDeepEngine? deepEngine = null)
     {
         _docsRoot = Path.GetFullPath(docsRoot);
         Directory.CreateDirectory(_docsRoot);
         _engine = engine;
+        _deepEngine = deepEngine ?? new WordDeepEngine();
         _hotEngine = hotEngine;
         _coldRepo = coldRepo;
         _locks = locks ?? DocumentLockRegistry.Shared;
@@ -359,6 +362,191 @@ public sealed class WordDocumentStore
         var bytes = await exporter.ExportOoxmlAsync(documentId, coldCommitHash, ct);
         await DocumentIdGuard.WriteBytesAtomicallyAsync(path, bytes, ct);
         return _engine.BuildProjection(path);
+    }
+
+    public async Task<WordMarkdownExportResult> ExportMarkdownAsync(string documentId, CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        return _deepEngine.ExportMarkdown(path, documentId);
+    }
+
+    public async Task<(WordFormatBlocksResult Result, WordMutationTrackReceipt Track)> FormatBlocksAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordFormatBlocksRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _deepEngine.FormatBlocks(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"调整 {result.UpdatedCount} 个段落的排版样式"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author,
+                message,
+                new { tool = "word_format_blocks", result.UpdatedBlockIds },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(WordManageTableResult Result, WordMutationTrackReceipt? Track)> ManageTableAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordManageTableRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+
+        if (string.Equals(request.Action, "inspect", StringComparison.OrdinalIgnoreCase))
+        {
+            return (_deepEngine.ManageTable(path, request), null);
+        }
+
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _deepEngine.ManageTable(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"表格操作 {result.Action}：{result.TableId}"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author,
+                message,
+                new { tool = "word_manage_table", result.Action, result.TableId, result.RowCount, result.ColumnCount },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(WordManageSectionsResult Result, WordMutationTrackReceipt? Track)> ManageSectionsAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordManageSectionsRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+
+        if (string.Equals(request.Action, "inspect", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(request.Action, "export_markdown", StringComparison.OrdinalIgnoreCase))
+        {
+            return (_deepEngine.ManageSections(path, request), null);
+        }
+
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _deepEngine.ManageSections(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"文档版面与批注操作：{result.Action}"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author,
+                message,
+                new { tool = "word_manage_sections", result.Action, result.DeletedCount },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(WordInsertMediaResult Result, WordMutationTrackReceipt Track)> InsertMediaAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordInsertMediaRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _deepEngine.InsertMedia(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"插入文档图片（{result.WidthIn}×{result.HeightIn} in）"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author,
+                message,
+                new { tool = "word_insert_media", result.BlockId, result.ContentType, result.WidthIn, result.HeightIn },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
     }
 
     private async Task<WordMutationTrackReceipt> RecordTracksLockedAsync(

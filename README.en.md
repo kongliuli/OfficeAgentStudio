@@ -5,12 +5,13 @@ Office Agent Studio is a local-first Office workbench for Excel, Word, PDF, and 
 ## Highlights
 
 - Four isolated viewers with bilingual Chinese and English navigation.
-- 44 MCP tools with format-specific endpoints under `/mcp/excel` (16), `/mcp/word` (13), `/mcp/pdf` (16), and `/mcp/ppt` (17), plus `/mcp` exposing the full set.
+- 48 MCP tools with format-specific endpoints under `/mcp/excel` (16), `/mcp/word` (17), `/mcp/pdf` (16), and `/mcp/ppt` (17), plus `/mcp` exposing the full set.
 - Multi-agent concurrent cursors HUD (`/api/canvas/cursors`) with range selection boxes, follow/jump controls, and TTL fade-out.
-- Progressive-disclosure Agent Skills engine (`skill_list` / `skill_load`, `/skill-name` trigger, Skills panel) with 4 built-in skills.
+- Progressive-disclosure Agent Skills engine (`skill_list` / `skill_load`, `/skill-name` trigger, Skills panel) with **7 built-in skills** (including `excel-sheet-organizer`) plus **6 mounted high-star GitHub community skills** (`xlsx`, `docx`, `pptx`, `pdf` with `references/`, `doc-coauthoring` from `anthropics/skills`, and `invoice-organizer` from `ComposioHQ/awesome-claude-skills`) via `Studio:ExternalSkillDirs` (`13` total).
+- Deep Word editing (`word_format_blocks`, `word_manage_table`, `word_manage_sections`, `word_insert_media`, headers/footers/page setup, native lists, cell merge, comment reply/delete, Markdown export, and 3-column workbench with outline TOC & quick formatting bar).
 - Deep PPT editing (Theme/Master/Layout style resolution, recursive `GroupShape` traversal, tables, native OOXML charts) and deep PDF workflows (PDFsharp physical baked export, page merge/split/rotate/watermark/redaction, AcroForm read/write, XY-Cut layout & Markdown extraction, lazy-rendered reader with text layer and bookmarks).
 - Tracked Word revisions, PDF hidden-text alerts, OOXML archive limits, and SEP-2322 approval tickets for destructive actions.
-- Portable publish output and a repeatable smoke check for the launcher, five view routes, and 44 MCP tools.
+- Portable publish output and a repeatable smoke check for the launcher, five view routes, and 48 MCP tools.
 
 ## Start locally
 
@@ -40,7 +41,7 @@ The stdio bridge can be started with `Studio.Host.exe --stdio --endpoint http://
 ## Verification
 
 ```powershell
-dotnet test OfficeAgentStudio.sln --nologo   # 59 xUnit tests
+dotnet test OfficeAgentStudio.sln --nologo   # 66 xUnit tests
 node scripts/test-excel-bridge-unit.mjs
 node scripts/test-stdio.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-local.ps1

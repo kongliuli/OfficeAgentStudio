@@ -186,7 +186,16 @@ function applyCellStyle(fRange, style) {
     fRange.setNumberFormat(style.number_format);
   }
   if (style.horizontal_align && typeof fRange.setHorizontalAlignment === 'function') {
-    fRange.setHorizontalAlignment(style.horizontal_align);
+    const align = style.horizontal_align;
+    try {
+      fRange.setHorizontalAlignment(align);
+    } catch (err) {
+      if (align === 'right') {
+        fRange.setHorizontalAlignment('normal');
+      } else {
+        throw err;
+      }
+    }
   }
   if (style.wrap_text !== undefined && typeof fRange.setWrap === 'function') {
     fRange.setWrap(Boolean(style.wrap_text));

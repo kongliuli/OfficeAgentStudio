@@ -147,7 +147,7 @@ public sealed class PdfInspectorTests : IDisposable
         Assert.DoesNotContain("word_propose_edit", pdfNames);
 
         var wordOnly = McpToolRegistry.GetToolsForKinds(["docx"]);
-        Assert.Equal(13, wordOnly.Count);
+        Assert.Equal(17, wordOnly.Count);
         var wordNames = wordOnly.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("word_propose_edit", wordNames);
         Assert.Contains("skill_load", wordNames);
@@ -169,9 +169,9 @@ public sealed class PdfInspectorTests : IDisposable
         Assert.Contains("excel_apply_edits", splitNames);
         Assert.DoesNotContain("word_propose_edit", splitNames);
 
-        Assert.Equal(44, McpToolRegistry.GetToolsForKinds(null).Count);
-        Assert.Equal(44, McpToolRegistry.GetToolsForKinds([]).Count);
-        Assert.Equal(44, McpToolRegistry.GetToolsForKinds(["all"]).Count);
+        Assert.Equal(48, McpToolRegistry.GetToolsForKinds(null).Count);
+        Assert.Equal(48, McpToolRegistry.GetToolsForKinds([]).Count);
+        Assert.Equal(48, McpToolRegistry.GetToolsForKinds(["all"]).Count);
     }
 
     private static void CreateTestPdfWithHiddenText(string path)

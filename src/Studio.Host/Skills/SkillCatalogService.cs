@@ -278,6 +278,14 @@ public sealed partial class SkillCatalogService
             {
                 metadata = metadata with { Name = effectiveName };
             }
+            if (metadata.Apps.Count == 0)
+            {
+                var inferredApps = InferDefaultAppsFromName(effectiveName);
+                if (inferredApps.Length > 0)
+                {
+                    metadata = metadata with { Apps = inferredApps };
+                }
+            }
 
             var enabled = !_enabledState.TryGetValue(effectiveName, out var stateValue) || stateValue;
             var references = DiscoverReferences(skillDir);
@@ -538,6 +546,16 @@ public sealed partial class SkillCatalogService
             "docx" => "word",
             "pptx" or "slides" => "ppt",
             var other => other
+        };
+
+    private static string[] InferDefaultAppsFromName(string skillName) =>
+        skillName.Trim().ToLowerInvariant() switch
+        {
+            "xlsx" => ["excel"],
+            "docx" or "doc-coauthoring" => ["word"],
+            "pptx" => ["ppt"],
+            "pdf" => ["pdf"],
+            _ => []
         };
 
     private static bool MatchesKinds(IReadOnlyList<string> skillApps, HashSet<string>? activeKinds)

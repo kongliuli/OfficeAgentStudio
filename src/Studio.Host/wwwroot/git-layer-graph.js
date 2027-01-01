@@ -1,6 +1,6 @@
 // src/Studio.Host/wwwroot/git-layer-graph.js
 // LayerFS 风格分层 Git 拓扑线渲染器（SVG 泳道曲线 + Base/Delta 分层节点）
-import { t } from './i18n.js?v=2.0.0';
+import { t } from './i18n.js?v=2.1.1';
 
 const LANE_COLORS = ['#4f46e5', '#10b981', '#f59e0b', '#ec4899', '#0ea5e9', '#8b5cf6'];
 const ROW_HEIGHT = 64;

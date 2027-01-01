@@ -1,5 +1,5 @@
 // src/Studio.Host/wwwroot/adapters/ppt-viewer.js
-import { t } from '../i18n.js?v=2.0.0';
+import { t } from '../i18n.js?v=2.1.1';
 
 function tr(key, vars, fallback) {
   const val = t(key, vars);

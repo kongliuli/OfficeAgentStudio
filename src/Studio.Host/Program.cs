@@ -51,7 +51,8 @@ var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(dataDir, "hot.db"));
 var coldRepo = new NativeGitColdRepository(Path.Combine(dataDir, "cold-repo"));
 var coldExporter = new ColdWorkbookExporter(Path.Combine(dataDir, "cold-repo"));
 var wordEngine = new OpenXmlWordEngine();
-var wordStore = new WordDocumentStore(Path.Combine(dataDir, "word-docs"), wordEngine, hotEngine, coldRepo);
+var wordDeepEngine = new WordDeepEngine();
+var wordStore = new WordDocumentStore(Path.Combine(dataDir, "word-docs"), wordEngine, hotEngine, coldRepo, deepEngine: wordDeepEngine);
 var pdfInspector = new PdfPigInspector();
 var pdfWriter = new PdfPhysicalWriter();
 var pdfStore = new PdfDocumentStore(
@@ -67,7 +68,17 @@ var complexityGuard = new WorkbookComplexityGuard();
 var catalog = new WorkspaceDocumentCatalog(dataDir, excelConverter, complexityGuard, hotEngine, coldRepo);
 var approvalGate = new ApprovalGateService();
 var workspaceState = new WorkspaceStateRegistry(defaultWorkspaceId, defaultDocumentId);
-var externalSkillDirs = builder.Configuration.GetSection("Studio:ExternalSkillDirs").Get<string[]>();
+var externalSkillDirs = builder.Configuration.GetSection("Studio:ExternalSkillDirs").Get<string[]>()
+    ?.Where(p => !string.IsNullOrWhiteSpace(p))
+    .Select(p =>
+    {
+        if (Path.IsPathRooted(p)) return p;
+        var underBase = Path.Combine(AppContext.BaseDirectory, p);
+        return Directory.Exists(underBase)
+            ? underBase
+            : Path.Combine(builder.Environment.ContentRootPath, p);
+    })
+    .ToArray();
 var skillCatalog = new SkillCatalogService(
     SkillCatalogService.ResolveDefaultBuiltinDir(),
     Path.Combine(dataDir, "skills"),
@@ -80,6 +91,7 @@ builder.Services.AddSingleton(hotEngine);
 builder.Services.AddSingleton(coldRepo);
 builder.Services.AddSingleton(coldExporter);
 builder.Services.AddSingleton(wordEngine);
+builder.Services.AddSingleton(wordDeepEngine);
 builder.Services.AddSingleton(wordStore);
 builder.Services.AddSingleton(pdfInspector);
 builder.Services.AddSingleton(pdfWriter);
@@ -122,6 +134,7 @@ app.MapMcp("/mcp/pdf");
 app.MapMcp("/mcp/ppt");
 app.MapWorkspaceAndGitEndpoints();
 app.MapOfficeFormatEndpoints();
+app.MapWordDeepEndpoints();
 app.MapSkillEndpoints();
 app.MapPptDeepEndpoints();
 app.MapPdfDeepEndpoints();
