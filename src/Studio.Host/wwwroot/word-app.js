@@ -438,13 +438,14 @@ async function importFile(file) {
     return;
   }
   const startedAt = performance.now();
+  if (btnUpload) btnUpload.disabled = true;
   setImportLoading({ visible: true, fileName: file.name, fileSize: file.size, stage: t('import.stage.upload'), percent: 8 });
   try {
     const form = new FormData();
     form.append('file', file);
     form.append('workspaceId', workspaceId);
     form.append('branchId', branchId);
-    const { ok, payload } = await uploadFormWithProgress('/api/documents/import', form, (ratio) => {
+    const { ok, payload } = await uploadFormWithProgress('/api/workspace/documents/upload', form, (ratio) => {
       const pct = Math.round(ratio * 70);
       setImportLoading({
         visible: true,
@@ -456,8 +457,9 @@ async function importFile(file) {
     });
     if (!ok) throw new Error(payload?.error || t('import.toast.failed'));
     setImportLoading({ visible: true, fileName: file.name, fileSize: file.size, stage: t('import.stage.render'), percent: 88 });
-    if (payload.document?.documentId) {
-      currentDocId = payload.document.documentId;
+    const importedDocId = payload?.document?.documentId || payload?.documentId;
+    if (importedDocId) {
+      currentDocId = importedDocId;
       wordViewer.setDocument(currentDocId);
       await refreshDocumentList();
       await wordViewer.load();
@@ -470,6 +472,8 @@ async function importFile(file) {
   } catch (err) {
     setImportLoading({ visible: false });
     showToast(err instanceof Error ? err.message : t('import.toast.failed'), 'error');
+  } finally {
+    if (btnUpload) btnUpload.disabled = false;
   }
 }
 
@@ -520,7 +524,7 @@ btnLangTopbar?.addEventListener('click', () => {
   chatCtrl.renderMessages();
   chatCtrl.renderQuickPrompts();
   historyCtrl.refreshTimeline();
-  cursorCtrl.render();
+  cursorCtrl.render(replayEngine.getActiveCursors(), replayEngine.overlayVisible);
   skillsCtrl.load();
 });
 
