@@ -7,7 +7,7 @@
 | 独立产品 | 默认端口 | MCP 端点 | 工具数 | 组成说明 |
 | :--- | ---: | :--- | ---: | :--- |
 | **ExcelAgent** | `5181` | `/mcp/excel` | **19** | 4 共享 + 2 Skills + 13 Excel（含 `excel_analyze_cross_sheet_refs`、`excel_debug_formula`、`excel_create_pivot_summary`、`excel_write_table`、`excel_transform_range`、多光标聚焦） |
-| **WordAgent** | `5182` | `/mcp/word` | **17** | 4 共享 + 2 Skills + 11 Word（`WordDeepEngine`：`word_format_blocks`、`word_manage_table`、`word_manage_sections`、`word_insert_media`） |
+| **WordAgent** | `5182` | `/mcp/word` | **17** | 4 共享 + 2 Skills + 11 Word（`WordDeepEngine`：`word_format_blocks`、`word_manage_table`、`word_manage_sections`、`word_insert_media`；大纲章节拖拽/键盘重排、批注 AI 采纳/改写、模板 `{{placeholder}}` 填充与批量套打） |
 | **PdfAgent** | `5183` | `/mcp/pdf` | **19** | 4 共享 + 2 Skills + 13 PDF（PDFsharp 物理烘焙导出、页面管理/脱敏、多文档对比 `pdf_compare_documents`、扫描件版面分析与视觉读页 `pdf_analyze_layout_and_vision`、AcroForm 单份/批量自动填报 `pdf_batch_fill_forms`、XY-Cut 表格提取、视觉读页） |
 | **PptAgent** | `5184` | `/mcp/ppt` | **19** | 4 共享 + 2 Skills + 13 PPT（母版建页、形状/媒体、表格与原生 OOXML 图表、母版一键换肤 `ppt_manage_theme`、长文档/大纲成稿 `ppt_generate_deck_from_outline`） |
 | **Studio.Host**（一体化兼容宿主） | `5180` | `/mcp` 与 `/mcp/{kind}` | **56** | 提供全部 4 个隔离端点及全量兼容入口 `/mcp` |
@@ -144,15 +144,15 @@ Stdio 代理示例（以独立发布的 `WordAgent` 为例）：
 
 ## 4. 真实 Agent 高频单文档实战验收清单
 
-1. **Agent Skills 渐进式披露（15 套）**：
+1. **Agent Skills 渐进式披露与本地可视化 CRUD（15 套）**：
    - 调用 `skill_list` 确认返回 **15** 套可用 Skill（9 套内置：`excel-sheet-organizer`、`excel-formula-and-pivot-analyst`、`word-contract-redline`、`word-report-formatter`、`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`、`ppt-outline-to-deck`；6 套外部挂载社区 Skill：`xlsx`、`docx`、`pptx`、`pdf`、`doc-coauthoring`、`invoice-organizer`）。
-   - 调用 `skill_load` 加载正文与引用文档（如 `pdf` 的 `references/FORMS.md`），或在右侧 4-Tab 面板的 Skills 标签 / 对话输入框输入 `/excel-sheet-organizer`、`/word-contract-redline`、`/ppt-outline-to-deck` 显式激活。
+   - 调用 `skill_load` 加载正文与引用文档（如 `pdf` 的 `references/FORMS.md`），或在右侧 4-Tab 面板的 Skills 标签 / 对话输入框输入 `/excel-sheet-organizer`、`/word-contract-redline`、`/ppt-outline-to-deck` 显式激活；支持在 Skills 面板对本地 `SKILL.md` 进行可视化 CRUD，并按需切换快捷触发与 MCP 暴露开关。
 2. **Excel 报表清洗、跨表溯源、动态透视表与公式自愈（`ExcelAgent` / `/mcp/excel`，19 工具）**：
    - 导入 `.xlsx`，验证 `WorkbookComplexityGuard` 状态与只读保护。
-   - 调用 `excel_inspect_workbook` → `excel_write_table` / `excel_apply_edits` / `excel_transform_range` → `excel_audit_formulas`，配合 `workspace_focus_viewport`（支持 `cursor_id` / `agent_name` / `color` / `action`）观察多光标 HUD 与浮动重播胶囊。
+   - 调用 `excel_inspect_workbook` → `excel_write_table` / `excel_apply_edits` / `excel_transform_range` → `excel_audit_formulas` → `excel_analyze_cross_sheet_refs`（跨表引用图谱）/ `excel_debug_formula`（公式根因排错）/ `excel_create_pivot_summary`（原生公式动态透视表），配合 `workspace_focus_viewport`（支持 `cursor_id` / `agent_name` / `color` / `action`）观察多光标 HUD、公式溯源与多区域高亮动画重播及浮动重播胶囊。
    - 触发删除行列（`excel_modify_structure`）验证 SEP-2322 人机审批闸门。
-3. **Word 合同原生修订、深度排版与回滚（`WordAgent` / `/mcp/word`，17 工具）**：
-   - 打开 `.docx`，确认 48px 极简顶栏、三栏工作台（大纲目录、正文纸面与页眉页脚/字数徽章、审阅批注栏）、快捷排版栏与 Markdown 预览弹窗正常。
+3. **Word 合同原生修订、深度排版、大纲重排、批注 AI 改写与模板套打（`WordAgent` / `/mcp/word`，17 工具）**：
+   - 打开 `.docx`，确认 48px 极简顶栏、三栏工作台（支持拖拽/键盘重排章节的大纲目录、正文纸面与页眉页脚/字数徽章、支持批注 AI 采纳/改写与回复删除的审阅批注栏）、模板 `{{placeholder}}` 单份填充与批量套打抽屉、快捷排版栏与 Markdown 预览弹窗正常。
    - 调用 `word_inspect_outline` → `word_propose_edit` → `word_format_blocks` → `word_manage_table` → `word_manage_sections`（页眉页脚/页面设置/批注回复删除/Markdown 导出）→ `word_insert_media`；执行 `delete_table` 或 `delete_blocks` 触发 SEP-2322 审批。
    - 在右侧 LayerFS 版本图谱对比语义 Diff 并一键回滚冷轨 `.docx`。
 4. **PDF 财报/合同审阅、多文档对比、扫描件视觉读页与批量填报（`PdfAgent` / `/mcp/pdf`，19 工具）**：
@@ -170,4 +170,4 @@ Stdio 代理示例（以独立发布的 `WordAgent` 为例）：
 node scripts/regression-gate.mjs --clean
 ```
 
-该门禁会自动执行：文档同步与硬编码路径校验 → 66 项 xUnit 单测 → Excel Bridge 单测 → `--stdio` 代理验证 → 跨平台发布与四产品全量冒烟（含 CSP/安全头/静态资源/隔离 MCP 工具数/13 套 Skills）。
+该门禁会自动执行：文档同步与硬编码路径校验 → 106 项 xUnit 单测 → 12 项 Studio.Web.Core 静态审计 → 17 项 Excel Bridge 单测 → `--stdio` 代理验证 → 跨平台发布与四产品全量冒烟（含 CSP/安全头/静态资源/隔离 MCP 工具数/15 套 Skills）。

@@ -21,10 +21,10 @@ dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://127.0.0.1:
 ```
 
 Open one of the 4 dedicated workbenches:
-- Excel: `http://127.0.0.1:5180/?app=excel`
-- Word: `http://127.0.0.1:5180/?app=word`
-- PDF: `http://127.0.0.1:5180/?app=pdf`
-- PowerPoint: `http://127.0.0.1:5180/?app=ppt`
+- Excel: `http://127.0.0.1:5180/excel`
+- Word: `http://127.0.0.1:5180/word`
+- PDF: `http://127.0.0.1:5180/pdf`
+- PowerPoint: `http://127.0.0.1:5180/ppt`
 
 ### 4-Product Independent Hosts (`src/Products/*`)
 
@@ -48,7 +48,7 @@ Connect directly over Streamable HTTP to `/mcp/excel` (19 tools), `/mcp/word` (1
 ### Cross-Platform Regression Gate (Linux / macOS / Windows)
 
 ```bash
-# Runs docs-sync/path hygiene + 79 xUnit tests + Excel bridge unit + stdio proxy + publish + 4-product smoke
+# Runs docs-sync/path hygiene + 106 xUnit tests + 12 WebCore static audit + 17 Excel bridge unit + stdio proxy + publish + 4-product smoke
 node scripts/regression-gate.mjs --clean
 ```
 
@@ -56,6 +56,7 @@ node scripts/regression-gate.mjs --clean
 
 ```bash
 dotnet test OfficeAgentStudio.sln --nologo
+node src/Studio.Web.Core/tests/static-audit.test.mjs
 node scripts/test-excel-bridge-unit.mjs
 node scripts/test-stdio.mjs
 node scripts/publish-products.mjs
