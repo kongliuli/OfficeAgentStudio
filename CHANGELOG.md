@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased (Integrated 4-Product Architecture: Loops 1–6)
+## Unreleased (Integrated 4-Product Architecture + ExcelAgent v3.0 Core Capabilities)
+
+- **ExcelAgent v3.0 Core Capabilities (`ExcelWorkbookAnalyzer` & Animated Formula Lineage)**:
+  - Added `ExcelWorkbookAnalyzer` for deterministic multi-sheet cross-reference graph analysis (quoted sheet names, precedents/dependents, broken sheet refs, cross-sheet circular reference detection), root-cause formula error debugging (`#DIV/0!`, `#REF!`, `#NAME?`, `#VALUE!`, `#N/A`, `#NUM!`, multi-hop root-cause tracing, actionable fix suggestions), and dynamic formula-backed pivot/summary tables (`SUMIFS`/`COUNTIFS`/`AVERAGEIFS`/`MINIFS`/`MAXIFS` with styled headers & grand totals).
+  - Registered 3 new Excel MCP tools (`excel_analyze_cross_sheet_refs`, `excel_debug_formula`, `excel_create_pivot_summary`) with hybrid canvas RPC + headless persisted-snapshot fallback and SEP-2322 approval gating on pivot writes; added built-in `excel-formula-and-pivot-analyst` Skill (`ExcelAgent` now exposes **19** tools; full suite **51** MCP tools, **14** skills = 8 built-in + 6 community, **89** xUnit tests).
+  - Added `excel-visual-effects.js` (`ExcelVisualEffectsController`) with semantic multi-region selection highlights, animated SVG Bezier formula lineage/error connectors, interactive trace stepper bar, cross-sheet jump pills, strict CSP compliance (removed inline `style="..."` from `excel.html`), bilingual `zh-CN`/`en-US` i18n parity, and full `AgentMotionReplayEngine` integration.
 
 - **Loop 1 (`Studio.Core` & `IMcpToolModule`)**: Extracted product-agnostic backend infrastructure (`GitEngine`, `Security`, `Skills`, `Bridge`, `Observability`, `Workspace`, `Agent`, `Mcp`) into `src/Studio.Core` and refactored all 48 MCP tools into pluggable `IMcpToolModule` plugins (`StudioCorePluginArchitectureTests`).
 - **Loop 2 (4 Isolated Product Backend Hosts)**: Split the backend into 4 independent .NET 10 executable host projects (`src/Products/ExcelAgent`, `src/Products/WordAgent`, `src/Products/PdfAgent`, `src/Products/PptAgent`) wired into `OfficeAgentStudio.sln`, with `ProductHostProfile`, `ProductHostScope`, `ProductHostBootstrapper`, `ProductHost.targets` (isolated builtin skills + `wwwroot/` packaging), per-product publish scripts (`scripts/publish-product.ps1`, `publish-excel.ps1`, `publish-word.ps1`, `publish-pdf.ps1`, `publish-ppt.ps1`), and 5 isolation tests (`ProductHostIsolationTests`).

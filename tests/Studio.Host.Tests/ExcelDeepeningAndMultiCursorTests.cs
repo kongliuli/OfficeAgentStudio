@@ -38,7 +38,7 @@ public sealed class ExcelDeepeningAndMultiCursorTests : IDisposable
     public void McpToolRegistry_ExposesDeepenedExcelSchemaAndNewToolsWithIsolation()
     {
         var excelTools = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetToolsForKinds(["excel"]);
-        Assert.Equal(16, excelTools.Count);
+        Assert.Equal(19, excelTools.Count);
 
         var byName = excelTools.ToDictionary(n => n!["name"]!.GetValue<string>(), n => n!.AsObject(), StringComparer.Ordinal);
         Assert.Contains("excel_write_table", byName.Keys);

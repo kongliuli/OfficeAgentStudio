@@ -10,11 +10,11 @@ export const REPO_ROOT = path.resolve(__dirname, '..');
 
 export const STUDIO_METADATA = Object.freeze({
   version: '2.1.0',
-  totalMcpTools: 48,
-  totalSkills: 13,
-  builtinSkills: 7,
+  totalMcpTools: 51,
+  totalSkills: 14,
+  builtinSkills: 8,
   communitySkills: 6,
-  xunitTestCount: 79,
+  xunitTestCount: 89,
   mcpProtocolVersion: '2025-11-25',
   stdioProtocolVersion: '2026-07-28'
 });
@@ -27,17 +27,20 @@ export const PRODUCTS = Object.freeze([
     mcpPath: '/mcp/excel',
     fallbackRoute: '/?app=excel',
     viewRoute: '/excel',
-    expectedToolCount: 16,
+    expectedToolCount: 19,
     requiredTools: [
       'excel_inspect_workbook',
       'excel_apply_edits',
       'excel_write_table',
       'excel_transform_range',
+      'excel_analyze_cross_sheet_refs',
+      'excel_debug_formula',
+      'excel_create_pivot_summary',
       'skill_list',
       'skill_load'
     ],
     forbiddenTools: ['word_propose_edit', 'pdf_read_pages', 'ppt_create_slide'],
-    staticAssets: ['/app.js', '/i18n.js', '/styles/studio.css', '/univer-bridge.js']
+    staticAssets: ['/app.js', '/i18n.js', '/styles/studio.css', '/univer-bridge.js', '/excel-visual-effects.js']
   }),
   Object.freeze({
     name: 'WordAgent',

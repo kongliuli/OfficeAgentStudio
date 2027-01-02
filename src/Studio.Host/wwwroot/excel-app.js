@@ -10,6 +10,7 @@ import {
 } from './vendor/univer-sheets-bundle.mjs';
 import { UniverCanvasBridge } from './univer-bridge.js?v=2.1.1';
 import { AgentMotionReplayEngine } from './replay-engine.js?v=2.1.1';
+import { ExcelVisualEffectsController } from './excel-visual-effects.js?v=2.1.1';
 import { t, toggleLocale, applyI18nToDom } from './i18n.js?v=2.1.1';
 import {
   createTraceAppender,
@@ -62,6 +63,7 @@ const fileUploadInput = document.getElementById('file-upload-input');
 const btnUpload = document.getElementById('btn-upload');
 const btnExportDoc = document.getElementById('btn-export-doc');
 const btnReplayLast = document.getElementById('btn-replay-last');
+const btnFormulaTrace = document.getElementById('btn-formula-trace');
 const btnToggleRight = document.getElementById('btn-toggle-right');
 const assistantContextPill = document.getElementById('assistant-context-pill');
 
@@ -106,8 +108,9 @@ univerAPI.createWorkbook({
   }
 });
 
-// 2. Replay & Multi-Cursor Engine
+// 2. Replay & Multi-Cursor Engine + Excel Visual Effects (Region Highlights & Formula Trace)
 let cursorCtrl = null;
+let visualEffects = null;
 const replayEngine = new AgentMotionReplayEngine({
   stageEl: canvasStageEl,
   pointerEl: document.getElementById('agent-ghost-pointer'),
@@ -117,24 +120,43 @@ const replayEngine = new AgentMotionReplayEngine({
   getWorkbookSnapshot: () => univerAPI.getActiveWorkbook()?.save() ?? null,
   getActiveSheetName: () => univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSheetName() ?? null,
   onCursorsUpdated: (cursors, visible) => cursorCtrl?.render(cursors, visible),
+  onVisualFrame: (frame) => {
+    if (!visualEffects) return;
+    if (!frame) visualEffects.clearAll();
+    else visualEffects.applyReplayVisualFrame(frame);
+  },
   appKind: APP_KIND
 });
 
-function jumpToCursor(cursor) {
-  if (!cursor) return;
+function switchSheetAndFocus(sheetName, anchor = 'A1') {
   const wb = univerAPI.getActiveWorkbook();
   if (!wb) return;
-  if (cursor.sheetName) {
-    const targetSheet = wb.getSheetByName(cursor.sheetName);
+  if (sheetName) {
+    const targetSheet = wb.getSheetByName(sheetName);
     if (targetSheet && wb.getActiveSheet()?.getSheetId() !== targetSheet.getSheetId()) {
       wb.setActiveSheet(targetSheet);
     }
   }
   const activeSheet = wb.getActiveSheet();
-  if (activeSheet && cursor.anchor) {
-    try { activeSheet.getRange(cursor.anchor).activate(); } catch { /* ignore */ }
+  if (activeSheet && anchor) {
+    try { activeSheet.getRange(anchor).activate(); } catch { /* ignore */ }
   }
   replayEngine.refreshCursorPositions();
+  visualEffects?.refreshLayout();
+}
+
+visualEffects = new ExcelVisualEffectsController({
+  stageEl: canvasStageEl,
+  layerEl: document.getElementById('excel-visual-layer'),
+  traceBarEl: document.getElementById('excel-trace-bar'),
+  resolveRect: (frame) => replayEngine.resolveStageRect(frame),
+  getActiveSheetName: () => univerAPI.getActiveWorkbook()?.getActiveSheet()?.getSheetName() ?? null,
+  onSwitchSheet: (sheetName, a1) => switchSheetAndFocus(sheetName, a1)
+});
+
+function jumpToCursor(cursor) {
+  if (!cursor) return;
+  switchSheetAndFocus(cursor.sheetName, cursor.anchor);
 }
 
 // 3. WebSocket Bridge
@@ -151,7 +173,15 @@ const bridge = new UniverCanvasBridge({
   onCursorChange: (cursorEvt) => replayEngine.animateLivePointer(cursorEvt),
   onCursorsSync: (payload) => replayEngine.syncCursors(payload?.cursors ?? []),
   onSnapshotCommitted: async () => { await historyCtrl.refreshTimeline(); },
-  onApprovalRequested: async () => { await chatCtrl.refreshApprovals(); }
+  onApprovalRequested: async () => { await chatCtrl.refreshApprovals(); },
+  onVisualEffect: (evt) => {
+    if (!evt || !visualEffects) return;
+    if (evt.type === 'highlight' && Array.isArray(evt.regions)) {
+      visualEffects.showHighlights(evt.regions);
+    } else if (evt.type === 'formula_trace' && evt.trace) {
+      visualEffects.showFormulaTrace(evt.trace);
+    }
+  }
 });
 
 // 4. Snapshot / Branch Loader
@@ -492,6 +522,46 @@ btnToggleRight?.addEventListener('click', () => {
   setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
 });
 
+btnFormulaTrace?.addEventListener('click', () => {
+  const wb = univerAPI.getActiveWorkbook();
+  if (!wb) return;
+  const activeSheetName = wb.getActiveSheet()?.getSheetName() || null;
+  const debugRes = bridge.debugFormula({ sheet_name: activeSheetName });
+  if (debugRes.visual_trace) {
+    showToast(t('excel.trace.startedToast', { cell: `${debugRes.visual_trace.target_sheet}!${debugRes.visual_trace.target_a1}` }), 'warn');
+    return;
+  }
+  // Fallback: trace first formula cell on active sheet
+  const snap = wb.save();
+  const sheetSnap = Object.values(snap.sheets ?? {}).find((s) => s.name === activeSheetName) ?? Object.values(snap.sheets ?? {})[0];
+  let firstFormulaA1 = null;
+  if (sheetSnap?.cellData) {
+    outer: for (const [rk, rowObj] of Object.entries(sheetSnap.cellData)) {
+      for (const [ck, cell] of Object.entries(rowObj ?? {})) {
+        if (typeof cell?.f === 'string' && cell.f.trim().startsWith('=')) {
+          let n = Number(ck) + 1;
+          let letters = '';
+          while (n > 0) {
+            const rem = (n - 1) % 26;
+            letters = String.fromCharCode(65 + rem) + letters;
+            n = Math.floor((n - 1) / 26);
+          }
+          firstFormulaA1 = `${letters}${Number(rk) + 1}`;
+          break outer;
+        }
+      }
+    }
+  }
+  if (!firstFormulaA1) {
+    showToast(t('excel.trace.noFormulaToast'), 'warn');
+    return;
+  }
+  const traceRes = bridge.analyzeCrossSheetRefs({ sheet_name: sheetSnap.name, cell_a1: firstFormulaA1 });
+  if (traceRes.focus_trace) {
+    showToast(t('excel.trace.startedToast', { cell: `${sheetSnap.name}!${firstFormulaA1}` }), 'success');
+  }
+});
+
 btnReplayLast?.addEventListener('click', () => {
   const session = chatCtrl.getLastReplaySession();
   if (session && session.steps.length > 0) {
@@ -543,7 +613,18 @@ canvasStageEl.addEventListener('drop', async (e) => {
   if (file) await handleFileUpload(file);
 });
 
-window.addEventListener('resize', () => replayEngine.refreshCursorPositions());
+window.addEventListener('resize', () => {
+  replayEngine.refreshCursorPositions();
+  visualEffects?.refreshLayout();
+});
+
+// Expose lightweight non-intrusive inspection handle for automated E2E verification
+window.__excelWorkbench = {
+  bridge,
+  replayEngine,
+  visualEffects,
+  switchSheetAndFocus
+};
 
 // 8. Initial Boot Sequence
 bridge.connect();

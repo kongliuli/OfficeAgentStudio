@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { UniverCanvasBridge } from '../src/Studio.Host/wwwroot/univer-bridge.js';
+import { AgentMotionReplayEngine } from '../src/Studio.Host/wwwroot/replay-engine.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
 
 function colToLetters(idx) {
   let n = idx + 1;
@@ -205,12 +213,14 @@ function createMockUniver() {
 
 const cursorEvents = [];
 const syncEvents = [];
+const visualEvents = [];
 const mockUniver = createMockUniver();
 const bridge = new UniverCanvasBridge({
   workspaceId: 'ws-test',
   univerAPI: mockUniver,
   onCursorChange: (e) => cursorEvents.push(e),
-  onCursorsSync: (e) => syncEvents.push(e)
+  onCursorsSync: (e) => syncEvents.push(e),
+  onVisualEffect: (e) => visualEvents.push(e)
 });
 
 // 1. inspectWorkbook: sheet_names filter, formula_count, merged_ranges, column_profiles
@@ -351,4 +361,134 @@ assert.equal(alignRes.status, 'ok');
 assert.equal(reportSheet._state.cellData['1']['1'].s.ht, 3);
 console.log('[PASS] horizontal_align=right Univer fallback compatibility');
 
-console.log('ALL 11 EXCEL BRIDGE UNIT CHECKS PASSED.');
+// 12. analyzeCrossSheetRefs: cross-sheet links, sheet graph, broken refs, visual highlight emission
+mockUniver._wb.create('Summary');
+const summarySheet = mockUniver._wb.getSheetByName('Summary');
+summarySheet.getRange('A1').setValue('KPI');
+summarySheet.getRange('B1').setValue('Value');
+summarySheet.getRange('A2').setValue('SalesQ3');
+summarySheet.getRange('B2').setFormula('=Sales!B2+Sales!B3');
+summarySheet.getRange('A3').setValue('Broken');
+summarySheet.getRange('B3').setFormula('=MissingSheet!A1+1');
+
+const crossRef = bridge.analyzeCrossSheetRefs({ sheet_name: 'Summary', cell_a1: 'B2' });
+assert.equal(crossRef.status, 'ok');
+assert.ok(crossRef.cross_sheet_edge_count >= 1);
+assert.ok(crossRef.broken_reference_count >= 1);
+assert.ok(crossRef.focus_trace.direct_precedents.includes('Sales!B2'));
+assert.ok(visualEvents.some((e) => e.type === 'highlight'));
+console.log('[PASS] analyzeCrossSheetRefs links, broken refs & visual highlight emission');
+
+// 13. debugFormula: root-cause error tracing & visual_trace emission
+summarySheet.getRange('A4').setValue('DivZero');
+summarySheet.getRange('B4').setFormula('=Sales!B2/0');
+summarySheet._state.cellData['3']['1'].v = '#DIV/0!';
+summarySheet.getRange('A5').setValue('Propagated');
+summarySheet.getRange('B5').setFormula('=B4*10');
+summarySheet._state.cellData['4']['1'].v = '#DIV/0!';
+
+const dbg = bridge.debugFormula({ sheet_name: 'Summary', cell_a1: 'B5' });
+assert.equal(dbg.status, 'ok');
+assert.ok(dbg.report_count >= 1);
+assert.equal(dbg.reports[0].error_code, '#DIV/0!');
+assert.ok(dbg.reports[0].root_causes.some((r) => r.sheet_name === 'Summary' && r.a1 === 'B4'));
+assert.ok(dbg.reports[0].fix_suggestions.length >= 1);
+assert.ok(visualEvents.some((e) => e.type === 'formula_trace'));
+console.log('[PASS] debugFormula root-cause chain, suggestions & visual trace emission');
+
+// 14. createPivotSummary: native SUMIFS formulas & grand total
+mockUniver._wb.create('Orders');
+const ordersSheet = mockUniver._wb.getSheetByName('Orders');
+const orderRows = [
+  ['Region', 'Quarter', 'Amount'],
+  ['North', 'Q1', 100],
+  ['North', 'Q2', 150],
+  ['South', 'Q1', 200],
+  ['South', 'Q2', 250]
+];
+orderRows.forEach((row, rIdx) => row.forEach((val, cIdx) => ordersSheet.getRange(rIdx, cIdx, 1, 1).setValue(val)));
+
+const pivot = await bridge.createPivotSummary({
+  source_sheet_name: 'Orders',
+  source_range_a1: 'A1:C5',
+  row_field: 'Region',
+  column_field: 'Quarter',
+  value_fields: [{ column: 'Amount', func: 'sum' }],
+  target_sheet_name: 'OrdersPivot',
+  include_grand_total_row: true,
+  include_grand_total_column: true,
+  use_dynamic_formulas: true
+});
+assert.equal(pivot.status, 'ok');
+assert.equal(pivot.target_sheet_name, 'OrdersPivot');
+assert.equal(pivot.row_keys.length, 2);
+assert.equal(pivot.column_keys.length, 2);
+const pivotSheet = mockUniver._wb.getSheetByName('OrdersPivot');
+assert.ok(pivotSheet.getRange('B2').getFormula().startsWith('=SUMIFS('));
+console.log('[PASS] createPivotSummary native SUMIFS formulas & grand total');
+
+// 15. WebSocket push handlers for excel_visual_highlight & excel_formula_trace
+const prevVisualCount = visualEvents.length;
+await bridge.handleRawMessage(JSON.stringify({
+  method: 'excel_visual_highlight',
+  params: { regions: [{ sheet_name: 'Sales', range_a1: 'A1:D4', role: 'source', label: 'Source' }] }
+}));
+await bridge.handleRawMessage(JSON.stringify({
+  method: 'excel_formula_trace',
+  params: { trace: { target_sheet: 'Summary', target_a1: 'B5', steps: [], edges: [], cross_sheet_jumps: [] } }
+}));
+assert.equal(visualEvents.length, prevVisualCount + 2);
+assert.equal(visualEvents.at(-2).type, 'highlight');
+assert.equal(visualEvents.at(-1).type, 'formula_trace');
+console.log('[PASS] excel_visual_highlight & excel_formula_trace WebSocket push handlers');
+
+// 16. AgentMotionReplayEngine visual frame recording & demo frames
+const replayedVisuals = [];
+const replay = new AgentMotionReplayEngine({
+  getActiveKind: () => 'excel',
+  onVisualFrame: (v) => replayedVisuals.push(v)
+});
+replay.recordFrame({
+  kind: 'excel',
+  sheetName: 'Summary',
+  anchor: 'B5',
+  phase: 'reading',
+  label: 'Trace B5',
+  highlights: [{ sheet_name: 'Summary', range_a1: 'B4:B5', role: 'error', label: '#DIV/0!' }],
+  formulaTrace: { target_sheet: 'Summary', target_a1: 'B5', steps: [], edges: [], cross_sheet_jumps: [] }
+});
+assert.equal(replay.recordedFrames.length, 1);
+assert.equal(replay.recordedFrames[0].highlights.length, 1);
+const demoFrames = replay.buildDemoFrames('excel');
+assert.ok(demoFrames.some((f) => Array.isArray(f.highlights) && f.highlights.length > 0));
+assert.ok(demoFrames.some((f) => f.formulaTrace && Array.isArray(f.formulaTrace.edges)));
+if (replay._pruneTimer) clearInterval(replay._pruneTimer);
+console.log('[PASS] AgentMotionReplayEngine visual frame recording & Excel demo frames');
+
+// 17. Static CSP audit & bilingual i18n parity check for Excel v3.0 files
+const excelHtml = fs.readFileSync(path.join(REPO_ROOT, 'src/Studio.Host/wwwroot/excel.html'), 'utf8');
+const excelVisualJs = fs.readFileSync(path.join(REPO_ROOT, 'src/Studio.Host/wwwroot/excel-visual-effects.js'), 'utf8');
+assert.ok(!/\sstyle\s*=\s*["']/.test(excelHtml), 'CSP violation: inline style="..." found in excel.html');
+assert.ok(!/\son[a-z]+\s*=\s*["']/i.test(excelHtml), 'CSP violation: inline on* handler found in excel.html');
+assert.ok(!/style\s*=\s*["']/.test(excelVisualJs), 'CSP violation: inline style="..." HTML attribute found in excel-visual-effects.js');
+
+const i18nSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/Studio.Host/wwwroot/i18n.js'), 'utf8');
+const zhStart = i18nSrc.indexOf("'zh-CN':");
+const enStart = i18nSrc.indexOf("'en-US':");
+const detectStart = i18nSrc.indexOf('function detectInitialLocale', enStart);
+assert.ok(zhStart >= 0 && enStart > zhStart && detectStart > enStart, 'Failed to locate zh-CN and en-US blocks in i18n.js');
+const zhBlock = i18nSrc.slice(zhStart, enStart);
+const enBlock = i18nSrc.slice(enStart, detectStart);
+const extractKeys = (block) => new Set([...block.matchAll(/'(excel\.[a-zA-Z0-9_.-]+)'\s*:/g)].map((m) => m[1]));
+const zhExcelKeys = extractKeys(zhBlock);
+const enExcelKeys = extractKeys(enBlock);
+for (const k of zhExcelKeys) {
+  assert.ok(enExcelKeys.has(k), `i18n parity mismatch: '${k}' missing in en-US`);
+}
+for (const k of enExcelKeys) {
+  assert.ok(zhExcelKeys.has(k), `i18n parity mismatch: '${k}' missing in zh-CN`);
+}
+assert.ok(zhExcelKeys.has('excel.trace.toolbarBtn'), 'Expected excel.trace.toolbarBtn key in i18n.js');
+console.log(`[PASS] Static CSP audit & bilingual i18n parity (${zhExcelKeys.size} excel.* keys)`);
+
+console.log('ALL 17 EXCEL BRIDGE UNIT CHECKS PASSED.');

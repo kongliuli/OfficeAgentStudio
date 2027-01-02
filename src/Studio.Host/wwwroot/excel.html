@@ -28,6 +28,9 @@
 
       <div class="topbar-right">
         <input id="file-upload-input" type="file" accept=".xlsx,.xlsm" hidden />
+        <button id="btn-formula-trace" class="ghost-btn" type="button" data-i18n-title="excel.trace.toolbarBtn.title" title="可视化追踪当前工作表公式前驱/后继与错误根因">
+          <span class="btn-glyph">ƒx</span><span data-i18n="excel.trace.toolbarBtn">公式溯源</span>
+        </button>
         <button id="btn-replay-last" class="ghost-btn" type="button" data-i18n-title="topbar.replay.title" title="重播 AI 操作动画过程">
           <span class="btn-glyph">▶</span><span data-i18n="topbar.replay">重播过程</span>
         </button>
@@ -77,6 +80,9 @@
           <div class="replay-progress-track"><div class="replay-progress-fill"></div></div>
         </div>
 
+        <div id="excel-visual-layer" class="excel-visual-layer" aria-hidden="true"></div>
+        <div id="excel-trace-bar" class="excel-trace-bar" role="region" aria-live="polite"></div>
+
         <div id="agent-cursors-layer" class="agent-cursors-layer" aria-hidden="true"></div>
         <div id="agent-ripple" class="agent-ripple" aria-hidden="true"></div>
         <div id="agent-ghost-pointer" class="agent-ghost-pointer" aria-hidden="true">
@@ -119,7 +125,7 @@
           </button>
         </nav>
 
-        <div id="context-panels" class="flex-1" style="display:flex;flex-direction:column;min-height:0;overflow:hidden;">
+        <div id="context-panels" class="flex-1 context-panels-host">
           <!-- Tab 1: AI Chat -->
           <section class="context-tab-panel active" data-tab-panel="chat">
             <div class="assistant-header">

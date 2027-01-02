@@ -37,3 +37,288 @@
   min-width: 0;
   min-height: 0;
 }
+
+.context-panels-host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Excel v3.0 Multi-Region Highlight & Formula Trace Overlay (Strict CSP, pointer-events: none) */
+.excel-visual-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 43;
+  overflow: hidden;
+}
+
+.excel-highlight-boxes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.excel-trace-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.excel-hl-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translate3d(var(--hl-x, 0px), var(--hl-y, 0px), 0);
+  width: var(--hl-w, 88px);
+  height: var(--hl-h, 24px);
+  border: 2px solid #2563eb;
+  background: rgba(37, 99, 235, 0.12);
+  border-radius: 4px;
+  box-sizing: border-box;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), width 0.28s ease, height 0.28s ease;
+  animation: excelHlPulse 2.1s ease-in-out infinite;
+}
+
+.excel-hl-box[data-role="source"] {
+  border-color: #0284c7;
+  background: rgba(2, 132, 199, 0.12);
+}
+
+.excel-hl-box[data-role="target"] {
+  border-color: #4f46e5;
+  background: rgba(79, 70, 229, 0.14);
+}
+
+.excel-hl-box[data-role="precedent"] {
+  border-color: #059669;
+  background: rgba(5, 150, 105, 0.12);
+  border-style: dashed;
+}
+
+.excel-hl-box[data-role="dependent"] {
+  border-color: #7c3aed;
+  background: rgba(124, 58, 237, 0.12);
+}
+
+.excel-hl-box[data-role="pivot"],
+.excel-hl-box[data-role="summary"] {
+  border-color: #0d9488;
+  background: rgba(13, 148, 136, 0.13);
+}
+
+.excel-hl-box[data-role="error"],
+.excel-hl-box[data-role="root_cause"],
+.excel-hl-box[data-role="propagated_error"] {
+  border-color: #dc2626;
+  background: rgba(220, 38, 38, 0.15);
+  animation: excelErrorPulse 1.3s ease-in-out infinite;
+}
+
+.excel-hl-box.is-focused {
+  border-width: 2.5px;
+  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.22);
+}
+
+.excel-hl-box[data-role="error"].is-focused,
+.excel-hl-box[data-role="root_cause"].is-focused {
+  box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.26);
+}
+
+.excel-hl-badge {
+  position: absolute;
+  top: -19px;
+  left: -2px;
+  padding: 1px 6px;
+  border-radius: 4px 4px 4px 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: #ffffff;
+  background: #2563eb;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.excel-hl-box[data-role="source"] .excel-hl-badge { background: #0284c7; }
+.excel-hl-box[data-role="target"] .excel-hl-badge { background: #4f46e5; }
+.excel-hl-box[data-role="precedent"] .excel-hl-badge { background: #059669; }
+.excel-hl-box[data-role="dependent"] .excel-hl-badge { background: #7c3aed; }
+.excel-hl-box[data-role="pivot"] .excel-hl-badge,
+.excel-hl-box[data-role="summary"] .excel-hl-badge { background: #0d9488; }
+.excel-hl-box[data-role="error"] .excel-hl-badge,
+.excel-hl-box[data-role="root_cause"] .excel-hl-badge,
+.excel-hl-box[data-role="propagated_error"] .excel-hl-badge { background: #dc2626; }
+
+/* Animated SVG Formula Lineage Paths */
+.excel-trace-path {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-dasharray: 7 5;
+  animation: excelDashFlow 1.1s linear infinite;
+}
+
+.excel-trace-path.is-precedent { stroke: #059669; }
+.excel-trace-path.is-dependent { stroke: #7c3aed; }
+.excel-trace-path.is-error {
+  stroke: #dc2626;
+  stroke-width: 2.6;
+  animation-duration: 0.75s;
+}
+
+.excel-arrow-head.is-precedent { fill: #059669; }
+.excel-arrow-head.is-dependent { fill: #7c3aed; }
+.excel-arrow-head.is-error { fill: #dc2626; }
+
+.excel-trace-node-dot.is-precedent { fill: #059669; }
+.excel-trace-node-dot.is-dependent { fill: #7c3aed; }
+.excel-trace-node-dot.is-error { fill: #dc2626; }
+
+/* Floating Interactive Formula Trace Stepper Bar */
+.excel-trace-bar {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 48;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 320px;
+  max-width: min(680px, calc(100% - 28px));
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(8px);
+}
+
+.excel-trace-bar.visible {
+  display: flex;
+}
+
+.excel-trace-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.excel-trace-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.excel-trace-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #059669;
+  flex-shrink: 0;
+}
+
+.excel-trace-dot.is-error {
+  background: #dc2626;
+}
+
+.excel-trace-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.excel-trace-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.excel-trace-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.excel-trace-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.excel-trace-btn.is-active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.excel-trace-formula {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.excel-trace-jumps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.excel-trace-jump-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.excel-trace-jump-pill {
+  border: 1px solid rgba(79, 70, 229, 0.28);
+  background: #eef2ff;
+  color: #3730a3;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.excel-trace-jump-pill:hover {
+  background: #e0e7ff;
+}
+
+@keyframes excelDashFlow {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes excelHlPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.14); }
+  50% { box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.04); }
+}
+
+@keyframes excelErrorPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.28); }
+  50% { box-shadow: 0 0 0 5px rgba(220, 38, 38, 0.06); }
+}

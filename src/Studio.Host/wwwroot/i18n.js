@@ -591,7 +591,26 @@ const MESSAGES = {
     'ppt.audit.fixedContrastToast': '✓ 已优化元素文字与背景对比度',
     'ppt.audit.fixFailedToast': '未能自动修复该问题，建议使用 AI 修复',
     'ppt.defaultCardText': '核心要点卡片',
-    'ppt.defaultTextboxText': '点击编辑文本内容'
+    'ppt.defaultTextboxText': '点击编辑文本内容',
+
+    // Excel v3.0 区域高亮、公式溯源与透视汇总
+    'excel.trace.toolbarBtn': '公式溯源',
+    'excel.trace.toolbarBtn.title': '可视化追踪当前工作表公式前驱/后继与错误根因',
+    'excel.trace.title': '公式溯源：{cell} · {detail}',
+    'excel.trace.errorTitle': '错误溯源：{cell}（{code}）· {detail}',
+    'excel.trace.stepInfo': '第 {step}/{total} 步 · {cell}',
+    'excel.trace.prev': '◀ 上一步',
+    'excel.trace.next': '下一步 ▶',
+    'excel.trace.play': '▶ 动画播放',
+    'excel.trace.pause': '⏸ 暂停',
+    'excel.trace.crossSheetHint': '跨表跳转：',
+    'excel.trace.noFormulaToast': '当前工作表未检测到公式单元格',
+    'excel.trace.startedToast': '已启动公式溯源动画：{cell}',
+    'excel.highlight.source': '源数据区',
+    'excel.highlight.target': '目标区域',
+    'excel.highlight.pivot': '动态透视表',
+    'excel.highlight.error': '错误根因',
+    'excel.demo.traceLabel': '溯源增长率公式 D2 ← B2, C2'
   },
 
   'en-US': {
@@ -1180,7 +1199,26 @@ const MESSAGES = {
     'ppt.audit.fixedContrastToast': '✓ Adjusted text contrast for readability',
     'ppt.audit.fixFailedToast': 'Could not auto-fix this issue; try AI Fix',
     'ppt.defaultCardText': 'Key Insight Card',
-    'ppt.defaultTextboxText': 'Click to edit text'
+    'ppt.defaultTextboxText': 'Click to edit text',
+
+    // Excel v3.0 Region Highlight, Formula Trace & Pivot
+    'excel.trace.toolbarBtn': 'Formula Trace',
+    'excel.trace.toolbarBtn.title': 'Visualize formula precedents, dependents, and root-cause error paths',
+    'excel.trace.title': 'Formula Trace: {cell} · {detail}',
+    'excel.trace.errorTitle': 'Error Trace: {cell} ({code}) · {detail}',
+    'excel.trace.stepInfo': 'Step {step}/{total} · {cell}',
+    'excel.trace.prev': '◀ Prev',
+    'excel.trace.next': 'Next ▶',
+    'excel.trace.play': '▶ Animate',
+    'excel.trace.pause': '⏸ Pause',
+    'excel.trace.crossSheetHint': 'Cross-sheet jump:',
+    'excel.trace.noFormulaToast': 'No formula cells detected on the active worksheet',
+    'excel.trace.startedToast': 'Formula trace animation started: {cell}',
+    'excel.highlight.source': 'Source Range',
+    'excel.highlight.target': 'Target Range',
+    'excel.highlight.pivot': 'Dynamic Pivot Table',
+    'excel.highlight.error': 'Error Root Cause',
+    'excel.demo.traceLabel': 'Trace growth formula D2 ← B2, C2'
   }
 };
 
@@ -1198,7 +1236,9 @@ function detectInitialLocale() {
 }
 
 let currentLocale = detectInitialLocale();
-document.documentElement.lang = currentLocale;
+if (typeof document !== 'undefined' && document.documentElement) {
+  document.documentElement.lang = currentLocale;
+}
 
 export function getLocale() {
   return currentLocale;

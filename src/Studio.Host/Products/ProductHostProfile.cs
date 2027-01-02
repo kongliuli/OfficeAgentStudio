@@ -28,7 +28,7 @@ public sealed record ProductHostProfile(
         ServerTitle: "Office Agent — Excel",
         ServerDescription: "Isolated Excel Agent backend host with Office-Git time machine, SEP-2322 approvals, and MCP /mcp/excel.",
         EnvUrlKey: "EXCEL_AGENT_URL",
-        BuiltinSkillNames: ["excel-sheet-organizer"]);
+        BuiltinSkillNames: ["excel-sheet-organizer", "excel-formula-and-pivot-analyst"]);
 
     public static ProductHostProfile Word { get; } = new(
         Kind: "word",

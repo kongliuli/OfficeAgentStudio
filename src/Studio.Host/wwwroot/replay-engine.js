@@ -72,6 +72,7 @@ export class AgentMotionReplayEngine {
     getWorkbookSnapshot = null,
     getActiveSheetName = null,
     onCursorsUpdated = null,
+    onVisualFrame = null,
     appKind
   }) {
     this.stageEl = stageEl;
@@ -82,6 +83,7 @@ export class AgentMotionReplayEngine {
     this.getWorkbookSnapshot = getWorkbookSnapshot;
     this.getActiveSheetName = getActiveSheetName;
     this.onCursorsUpdated = onCursorsUpdated;
+    this.onVisualFrame = onVisualFrame;
     this.appKind = appKind;
 
     this.recordedFrames = [];
@@ -133,6 +135,9 @@ export class AgentMotionReplayEngine {
       row: frame.row,
       col: frame.col,
       commitId: frame.commitId || null,
+      highlights: Array.isArray(frame.highlights) ? frame.highlights : null,
+      formulaTrace: frame.formulaTrace || null,
+      traceStepIndex: typeof frame.traceStepIndex === 'number' ? frame.traceStepIndex : undefined,
       timestamp: Date.now()
     });
     if (this.recordedFrames.length > 80) {
@@ -588,7 +593,7 @@ export class AgentMotionReplayEngine {
   }
 
   animateLivePointer(evt) {
-    const { visible, phase = 'executing', label = '', anchor = '', row, col, cursorId, agentName, color, sheetName, related_anchors } = evt || {};
+    const { visible, phase = 'executing', label = '', anchor = '', row, col, cursorId, agentName, color, sheetName, related_anchors, highlights = null, formulaTrace = null } = evt || {};
     if (!visible) {
       if (cursorId && this.cursorsLayerEl) {
         setTimeout(() => {
@@ -604,7 +609,7 @@ export class AgentMotionReplayEngine {
       return;
     }
 
-    this.recordFrame({ phase, label, anchor, row, col, cursorId, agentName, color, sheetName });
+    this.recordFrame({ phase, label, anchor, row, col, cursorId, agentName, color, sheetName, highlights, formulaTrace });
 
     if (this.cursorsLayerEl) {
       this.upsertCursor({
@@ -679,6 +684,10 @@ export class AgentMotionReplayEngine {
         try { await onStep(f, i); } catch { /* ignore */ }
       }
 
+      if (typeof this.onVisualFrame === 'function') {
+        try { this.onVisualFrame(f); } catch { /* ignore */ }
+      }
+
       if (this.cursorsLayerEl) {
         this.upsertCursor({
           visible: true,
@@ -741,6 +750,9 @@ export class AgentMotionReplayEngine {
     if (this.replayBarEl) this.replayBarEl.classList.remove('visible');
     for (const id of [...this.cursors.keys()]) {
       if (id.startsWith('replay:')) this.removeCursor(id);
+    }
+    if (typeof this.onVisualFrame === 'function') {
+      try { this.onVisualFrame(null); } catch { /* ignore */ }
     }
     const endHook = this._activeOnEnd;
     this._activeOnEnd = null;
@@ -865,11 +877,61 @@ export class AgentMotionReplayEngine {
         { friendlyLabel: t('replay.demo.ppt3'), phase: 'executing', targetAnchor: 's01_sh001' }
       ];
     }
+    const defaultSheet = this.getActiveSheetName?.() || t('excel.defaultSheetName');
     return [
-      { friendlyLabel: t('replay.demo.excel1'), phase: 'reading', targetAnchor: 'A1:D3', cursorId: 'replay:main' },
-      { friendlyLabel: t('replay.demo.excel2'), phase: 'reading', targetAnchor: 'D2', cursorId: 'replay:main' },
-      { friendlyLabel: t('replay.demo.excel3'), phase: 'staging', targetAnchor: 'A4:D4', cursorId: 'replay:main' },
-      { friendlyLabel: t('replay.demo.excel4'), phase: 'executing', targetAnchor: 'C4', cursorId: 'replay:main' }
+      {
+        friendlyLabel: t('replay.demo.excel1'),
+        phase: 'reading',
+        sheetName: defaultSheet,
+        targetAnchor: 'A1:D3',
+        cursorId: 'replay:main',
+        highlights: [
+          { sheetName: defaultSheet, rangeA1: 'A1:D3', role: 'source', label: `${t('excel.highlight.source')} A1:D3` }
+        ]
+      },
+      {
+        friendlyLabel: t('excel.demo.traceLabel'),
+        phase: 'reading',
+        sheetName: defaultSheet,
+        targetAnchor: 'D2',
+        cursorId: 'replay:main',
+        formulaTrace: {
+          target_sheet: defaultSheet,
+          target_a1: 'D2',
+          steps: [
+            { step_index: 1, sheet_name: defaultSheet, a1: 'B2', formula: '', role: 'precedent' },
+            { step_index: 2, sheet_name: defaultSheet, a1: 'C2', formula: '', role: 'precedent' },
+            { step_index: 3, sheet_name: defaultSheet, a1: 'D2', formula: '=(C2-B2)/B2', role: 'target' }
+          ],
+          edges: [
+            { from_sheet: defaultSheet, from_a1: 'B2', to_sheet: defaultSheet, to_a1: 'D2', kind: 'precedent' },
+            { from_sheet: defaultSheet, from_a1: 'C2', to_sheet: defaultSheet, to_a1: 'D2', kind: 'precedent' }
+          ],
+          cross_sheet_jumps: []
+        },
+        traceStepIndex: 2
+      },
+      {
+        friendlyLabel: t('replay.demo.excel3'),
+        phase: 'staging',
+        sheetName: defaultSheet,
+        targetAnchor: 'A4:D4',
+        cursorId: 'replay:main',
+        highlights: [
+          { sheetName: defaultSheet, rangeA1: 'B2:C3', role: 'source', label: `${t('excel.highlight.source')} B2:C3` },
+          { sheetName: defaultSheet, rangeA1: 'A4:D4', role: 'pivot', label: `${t('excel.highlight.target')} A4:D4` }
+        ]
+      },
+      {
+        friendlyLabel: t('replay.demo.excel4'),
+        phase: 'executing',
+        sheetName: defaultSheet,
+        targetAnchor: 'C4',
+        cursorId: 'replay:main',
+        highlights: [
+          { sheetName: defaultSheet, rangeA1: 'B4:C4', role: 'summary', label: `${t('excel.highlight.pivot')} B4:C4` }
+        ]
+      }
     ];
   }
 
