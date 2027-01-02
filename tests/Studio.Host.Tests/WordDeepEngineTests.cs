@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json.Nodes;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
@@ -300,6 +301,259 @@ public sealed class WordDeepEngineTests : IDisposable
 
         var graph = await hotEngine.GetCommitGraphAsync("ws-word", "report-q4-01");
         Assert.Equal(2, graph.Commits.Count);
+    }
+
+    [Fact]
+    public async Task ReorderOutlineSection_MovesSectionWithSubordinateBlocksAndTables_RejectsChildDrop_AndTracksHistory()
+    {
+        var dataDir = Path.Combine(_tempRoot, "reorder-data");
+        Directory.CreateDirectory(dataDir);
+        var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(dataDir, "hot.db"));
+        var coldRepo = new NativeGitColdRepository(Path.Combine(dataDir, "cold-repo"));
+        var coldExporter = new ColdWorkbookExporter(Path.Combine(dataDir, "cold-repo"));
+        await hotEngine.InitializeAsync();
+        await coldRepo.EnsureInitializedAsync();
+
+        var wordStore = new WordDocumentStore(Path.Combine(dataDir, "word-docs"), new OpenXmlWordEngine(), hotEngine, coldRepo);
+        var docxPath = wordStore.ResolveDocxPath("outline-demo", createSampleIfMissing: false);
+        CreateMultiSectionDocument(docxPath);
+
+        var initialCheckpoint = await wordStore.CheckpointAndTrackAsync("ws-word", "main", "outline-demo", "tester", "initial");
+
+        // Move Section 2 (p_004: H1 "Financials", with child H2 p_005, body p_006, and table) BEFORE Section 1 (p_001: H1 "Overview")
+        var (reorderRes, track) = await wordStore.ReorderOutlineSectionAndTrackAsync(
+            "ws-word",
+            "main",
+            "outline-demo",
+            new WordReorderOutlineRequest("p_004", "p_001", "before", "human:studio"));
+
+        Assert.Equal(4, reorderRes.MovedElementCount); // H1 + H2 + paragraph + table
+        Assert.Equal("Financials", reorderRes.SourceHeadingText);
+        Assert.Equal("Overview", reorderRes.TargetHeadingText);
+
+        var headingsAfter = track.Projection.Blocks.Where(b => b.HeadingLevel.HasValue).Select(b => b.PlainText).ToList();
+        Assert.Equal(["Financials", "Regional Breakdown", "Overview", "Appendix"], headingsAfter);
+        AssertValidOpenXmlSchema(docxPath);
+
+        // Dropping H1 "Financials" (now p_001) into its own child H2 "Regional Breakdown" (now p_002) must be rejected
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            wordStore.ReorderOutlineSectionAndTrackAsync(
+                "ws-word",
+                "main",
+                "outline-demo",
+                new WordReorderOutlineRequest("p_001", "p_002", "after")));
+
+        // Verify LayerFS history recorded both commits and rollback restores original order
+        var graph = await hotEngine.GetCommitGraphAsync("ws-word", "outline-demo");
+        Assert.Equal(2, graph.Commits.Count);
+
+        var restored = await wordStore.RestoreFromColdCommitAsync("outline-demo", initialCheckpoint.ColdCommitHash, coldExporter);
+        var headingsRestored = restored.Blocks.Where(b => b.HeadingLevel.HasValue).Select(b => b.PlainText).ToList();
+        Assert.Equal(["Overview", "Financials", "Regional Breakdown", "Appendix"], headingsRestored);
+    }
+
+    [Fact]
+    public async Task ApplyCommentAction_AdoptAndRewrite_ProducesTrackedChangesAndAuditReply_AndPassesOpenXmlValidator()
+    {
+        var dataDir = Path.Combine(_tempRoot, "comment-ai-data");
+        Directory.CreateDirectory(dataDir);
+        var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(dataDir, "hot.db"));
+        var coldRepo = new NativeGitColdRepository(Path.Combine(dataDir, "cold-repo"));
+        await hotEngine.InitializeAsync();
+        await coldRepo.EnsureInitializedAsync();
+
+        var wordStore = new WordDocumentStore(Path.Combine(dataDir, "word-docs"), new OpenXmlWordEngine(), hotEngine, coldRepo);
+        var docxPath = wordStore.ResolveDocxPath("comment-demo", createSampleIfMissing: false);
+        CreateSampleDocument(docxPath);
+
+        // 1. Add comment with explicit Chinese replacement directive anchored to "15%"
+        var (c1, _) = await wordStore.AddCommentAndTrackAsync(
+            "ws-word", "main", "comment-demo",
+            new WordAddCommentRequest("p_002", "建议改为「18.5%」以匹配审计终稿", "15%", "reviewer"));
+
+        var (adoptRes, track1) = await wordStore.ApplyCommentActionAndTrackAsync(
+            "ws-word", "main", "comment-demo",
+            new WordApplyCommentRequest(c1.CommentId, Mode: "adopt", ResolveComment: false));
+
+        Assert.Equal("adopt", adoptRes.Mode);
+        Assert.Equal("deterministic", adoptRes.Source);
+        Assert.Equal("15%", adoptRes.OriginalText);
+        Assert.Equal("18.5%", adoptRes.AppliedText);
+        Assert.NotNull(adoptRes.DeletedRevisionId);
+        Assert.NotNull(adoptRes.InsertedRevisionId);
+        Assert.Contains(track1.Projection.PendingRevisions, r => r.Kind == "del" && r.Text == "15%");
+        Assert.Contains(track1.Projection.PendingRevisions, r => r.Kind == "ins" && r.Text == "18.5%");
+        Assert.Contains(track1.Projection.Comments, c => c.CommentId == c1.CommentId && c.Text.Contains("AI 采纳"));
+        AssertValidOpenXmlSchema(docxPath);
+
+        // 2. Add comment on p_003 and apply AI rewrite with unreachable model config -> deterministic-fallback
+        var (c2, _) = await wordStore.AddCommentAndTrackAsync(
+            "ws-word", "main", "comment-demo",
+            new WordAddCommentRequest("p_003", "replace with \"Priority next steps are detailed below.\"", "Key action items follow below.", "reviewer"));
+
+        var (rewriteRes, track2) = await wordStore.ApplyCommentActionAndTrackAsync(
+            "ws-word", "main", "comment-demo",
+            new WordApplyCommentRequest(c2.CommentId, Mode: "rewrite", ResolveComment: true),
+            modelConfig: new Studio.Core.Agent.ChatModelConfig("http://127.0.0.1:1/v1", "test-key", "offline-model"));
+
+        Assert.Equal("rewrite", rewriteRes.Mode);
+        Assert.Equal("deterministic-fallback", rewriteRes.Source);
+        Assert.Equal("Priority next steps are detailed below.", rewriteRes.AppliedText);
+        Assert.True(rewriteRes.CommentResolved);
+        Assert.DoesNotContain(track2.Projection.Comments, c => c.CommentId == c2.CommentId);
+        AssertValidOpenXmlSchema(docxPath);
+    }
+
+    [Fact]
+    public async Task TemplatePlaceholders_InspectSingleFillAndBatchMailMerge_ZipAndMergedDocx_PassOpenXmlValidator()
+    {
+        var dataDir = Path.Combine(_tempRoot, "template-data");
+        Directory.CreateDirectory(dataDir);
+        var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(dataDir, "hot.db"));
+        var coldRepo = new NativeGitColdRepository(Path.Combine(dataDir, "cold-repo"));
+        await hotEngine.InitializeAsync();
+        await coldRepo.EnsureInitializedAsync();
+
+        var wordStore = new WordDocumentStore(Path.Combine(dataDir, "word-docs"), new OpenXmlWordEngine(), hotEngine, coldRepo);
+        var docxPath = wordStore.ResolveDocxPath("contract-tpl", createSampleIfMissing: false);
+        CreateTemplateDocumentWithSplitRuns(docxPath);
+
+        // 1. Inspect placeholders (including split-run {{client_name}} and table cell {{amount}})
+        var inspected = await wordStore.InspectTemplatePlaceholdersAsync("contract-tpl");
+        Assert.Equal(3, inspected.Placeholders.Count);
+        Assert.Equal(4, inspected.TotalOccurrences); // client_name x2, contract_date x1, amount x1
+        Assert.Contains(inspected.Placeholders, p => p.Key == "client_name" && p.Count == 2);
+        Assert.Contains(inspected.Placeholders, p => p.Key == "contract_date" && p.Count == 1);
+        Assert.Contains(inspected.Placeholders, p => p.Key == "amount" && p.Count == 1);
+
+        // 2. Export filled single document without mutating source template
+        var (singleBytes, singleRes) = await wordStore.ExportFilledTemplateAsync("contract-tpl", new Dictionary<string, string>
+        {
+            ["client_name"] = "Acme Corp",
+            ["contract_date"] = "2026-05-01",
+            ["amount"] = "$45,000"
+        });
+        Assert.Equal(4, singleRes.ReplacedCount);
+        var singleOutPath = Path.Combine(_tempRoot, "single-filled.docx");
+        await File.WriteAllBytesAsync(singleOutPath, singleBytes);
+        AssertValidOpenXmlSchema(singleOutPath);
+
+        var singleProj = new OpenXmlWordEngine().BuildProjection(singleOutPath);
+        Assert.Contains(singleProj.Blocks, b => b.PlainText.Contains("Acme Corp"));
+        Assert.Contains(singleProj.Blocks, b => b.PlainText.Contains("$45,000"));
+        Assert.DoesNotContain(singleProj.Blocks, b => b.PlainText.Contains("{{"));
+
+        // 3. Batch mail-merge to ZIP (2 records)
+        var records = new List<IReadOnlyDictionary<string, string>>
+        {
+            new Dictionary<string, string> { ["client_name"] = "Alpha Ltd", ["contract_date"] = "2026-06-01", ["amount"] = "$12,000" },
+            new Dictionary<string, string> { ["client_name"] = "Beta Inc", ["contract_date"] = "2026-06-02", ["amount"] = "$28,500" }
+        };
+        var zipResult = await wordStore.BatchMailMergeAsync("contract-tpl", new WordMailMergeRequest(
+            Records: records,
+            OutputFormat: "zip",
+            FileNamePattern: "{{client_name}}-agreement"));
+
+        Assert.Equal("zip", zipResult.OutputFormat);
+        Assert.Equal(2, zipResult.RecordCount);
+        Assert.Equal(8, zipResult.TotalReplacements);
+        using (var zipMs = new MemoryStream(zipResult.Bytes))
+        using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Read))
+        {
+            Assert.Equal(2, archive.Entries.Count);
+            Assert.Contains(archive.Entries, e => e.Name == "Alpha Ltd-agreement.docx");
+            Assert.Contains(archive.Entries, e => e.Name == "Beta Inc-agreement.docx");
+
+            var entryPath = Path.Combine(_tempRoot, "zip-entry-1.docx");
+            archive.GetEntry("Alpha Ltd-agreement.docx")!.ExtractToFile(entryPath, overwrite: true);
+            AssertValidOpenXmlSchema(entryPath);
+        }
+
+        // 4. Batch mail-merge to single merged .docx
+        var mergedResult = await wordStore.BatchMailMergeAsync("contract-tpl", new WordMailMergeRequest(
+            Records: records,
+            OutputFormat: "merged_docx"));
+
+        Assert.Equal("merged_docx", mergedResult.OutputFormat);
+        Assert.Equal(2, mergedResult.RecordCount);
+        var mergedPath = Path.Combine(_tempRoot, "merged.docx");
+        await File.WriteAllBytesAsync(mergedPath, mergedResult.Bytes);
+        AssertValidOpenXmlSchema(mergedPath);
+
+        var mergedProj = new OpenXmlWordEngine().BuildProjection(mergedPath);
+        Assert.Contains(mergedProj.Blocks, b => b.PlainText.Contains("Alpha Ltd"));
+        Assert.Contains(mergedProj.Blocks, b => b.PlainText.Contains("Beta Inc"));
+
+        // 5. Apply in-place fill and verify LayerFS tracking
+        var (inPlaceRes, track) = await wordStore.FillTemplateAndTrackAsync(
+            "ws-word", "main", "contract-tpl",
+            new WordFillTemplateRequest(new Dictionary<string, string>
+            {
+                ["client_name"] = "Gamma Co",
+                ["contract_date"] = "2026-07-01",
+                ["amount"] = "$99,000"
+            }));
+        Assert.Equal(4, inPlaceRes.ReplacedCount);
+        Assert.Contains(track.Projection.Blocks, b => b.PlainText.Contains("Gamma Co"));
+        AssertValidOpenXmlSchema(docxPath);
+    }
+
+    private static void CreateMultiSectionDocument(string path)
+    {
+        using var doc = WordprocessingDocument.Create(path, WordprocessingDocumentType.Document);
+        var mainPart = doc.AddMainDocumentPart();
+        var body = new Body();
+
+        // p_001: H1 Overview + p_002 + p_003
+        body.AppendChild(new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "Heading1" }), new Run(new Text("Overview"))));
+        body.AppendChild(new Paragraph(new Run(new Text("Overview paragraph 1."))));
+        body.AppendChild(new Paragraph(new Run(new Text("Overview paragraph 2."))));
+
+        // p_004: H1 Financials + p_005: H2 Regional Breakdown + p_006 + Table
+        body.AppendChild(new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "Heading1" }), new Run(new Text("Financials"))));
+        body.AppendChild(new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "Heading2" }), new Run(new Text("Regional Breakdown"))));
+        body.AppendChild(new Paragraph(new Run(new Text("North grew 20%."))));
+        body.AppendChild(new Table(
+            new TableProperties(),
+            new TableGrid(new GridColumn { Width = "2400" }, new GridColumn { Width = "2400" }),
+            new TableRow(
+                new TableCell(new Paragraph(new Run(new Text("Region")))),
+                new TableCell(new Paragraph(new Run(new Text("ARR")))))));
+
+        // p_007: H1 Appendix + p_008
+        body.AppendChild(new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "Heading1" }), new Run(new Text("Appendix"))));
+        body.AppendChild(new Paragraph(new Run(new Text("Supporting notes."))));
+
+        mainPart.Document = new Document(body);
+        mainPart.Document.Save();
+    }
+
+    private static void CreateTemplateDocumentWithSplitRuns(string path)
+    {
+        using var doc = WordprocessingDocument.Create(path, WordprocessingDocumentType.Document);
+        var mainPart = doc.AddMainDocumentPart();
+        var body = new Body();
+
+        // Deliberately split {{client_name}} across 3 runs with bold formatting
+        body.AppendChild(new Paragraph(
+            new ParagraphProperties(new ParagraphStyleId { Val = "Heading1" }),
+            new Run(new Text("Service Agreement for ") { Space = SpaceProcessingModeValues.Preserve }),
+            new Run(new RunProperties(new Bold()), new Text("{{")),
+            new Run(new RunProperties(new Bold()), new Text("client_name")),
+            new Run(new RunProperties(new Bold()), new Text("}}"))));
+
+        body.AppendChild(new Paragraph(
+            new Run(new Text("This agreement between {{client_name}} is effective on {{contract_date}}.") { Space = SpaceProcessingModeValues.Preserve })));
+
+        body.AppendChild(new Table(
+            new TableProperties(),
+            new TableGrid(new GridColumn { Width = "2400" }, new GridColumn { Width = "2400" }),
+            new TableRow(
+                new TableCell(new Paragraph(new Run(new Text("Total Fee")))),
+                new TableCell(new Paragraph(new Run(new Text("{{amount}}")))))));
+
+        mainPart.Document = new Document(body);
+        mainPart.Document.Save();
     }
 
     private static void CreateSampleDocument(string path)

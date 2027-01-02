@@ -35,7 +35,13 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: background 0.14s, color 0.14s;
+  transition: background 0.14s, color 0.14s, opacity 0.14s, box-shadow 0.14s;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+  width: 100%;
+  font-family: inherit;
 }
 
 .word-outline-item:hover {
@@ -47,6 +53,102 @@
   background: var(--accent-soft, #d3e3fd);
   color: var(--accent, #0b57d0);
   font-weight: 600;
+}
+
+.word-outline-drag-handle {
+  flex: 0 0 auto;
+  color: var(--text-muted, #747775);
+  font-size: 11px;
+  letter-spacing: -1px;
+  cursor: grab;
+  opacity: 0.45;
+  user-select: none;
+}
+
+.word-outline-item:hover .word-outline-drag-handle {
+  opacity: 0.9;
+}
+
+.word-outline-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.word-outline-hint {
+  font-size: 10.5px;
+  color: var(--text-muted, #747775);
+  padding: 2px 6px 6px;
+  line-height: 1.4;
+}
+
+.word-outline-item.is-dragging {
+  opacity: 0.4;
+  background: var(--accent-soft, #d3e3fd);
+}
+
+.word-outline-item.drop-before {
+  box-shadow: inset 0 2.5px 0 0 var(--accent, #0b57d0);
+  background: rgba(11, 87, 208, 0.06);
+}
+
+.word-outline-item.drop-after {
+  box-shadow: inset 0 -2.5px 0 0 var(--accent, #0b57d0);
+  background: rgba(11, 87, 208, 0.06);
+}
+
+.word-outline-item.drop-invalid {
+  box-shadow: inset 0 0 0 1.5px #dc2626;
+  background: rgba(220, 38, 38, 0.06);
+  cursor: not-allowed;
+}
+
+.word-comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.word-ai-btn {
+  border: 1px solid rgba(11, 87, 208, 0.28);
+  background: rgba(11, 87, 208, 0.08);
+  color: var(--accent, #0b57d0);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+  font-family: inherit;
+}
+
+.word-ai-btn:hover:not(:disabled) {
+  background: var(--accent, #0b57d0);
+  color: #ffffff;
+  border-color: var(--accent, #0b57d0);
+}
+
+.word-ai-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.word-ai-btn-secondary {
+  border-color: rgba(124, 58, 237, 0.28);
+  background: rgba(124, 58, 237, 0.08);
+  color: #6d28d9;
+}
+
+.word-ai-btn-secondary:hover:not(:disabled) {
+  background: #6d28d9;
+  color: #ffffff;
+  border-color: #6d28d9;
+}
+
+.word-section-title-spaced {
+  margin-top: 14px;
 }
 
 .word-outline-item.lvl-2 { padding-left: 18px; }

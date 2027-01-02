@@ -215,6 +215,18 @@ public sealed class WordMcpToolModule : IMcpToolModule
                     }
                 }
 
+                Dictionary<string, string>? templateValues = null;
+                if (args.TryGetProperty("template_values", out var tvProp) && tvProp.ValueKind == JsonValueKind.Object)
+                {
+                    templateValues = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var prop in tvProp.EnumerateObject())
+                    {
+                        templateValues[prop.Name] = prop.Value.ValueKind == JsonValueKind.String
+                            ? prop.Value.GetString() ?? string.Empty
+                            : prop.Value.ToString();
+                    }
+                }
+
                 var req = new WordManageSectionsRequest(
                     Action: action,
                     HeaderText: McpToolResultHelper.GetNullableString(args, "header_text"),
@@ -233,7 +245,14 @@ public sealed class WordMcpToolModule : IMcpToolModule
                     DeleteBlockIds: McpToolResultHelper.ParseStringArray(args, "delete_block_ids"),
                     CommentId: McpToolResultHelper.GetNullableString(args, "comment_id"),
                     ReplyText: McpToolResultHelper.GetNullableString(args, "reply_text"),
-                    Author: McpToolResultHelper.GetOptionalString(args, "author", "agent:mcp"));
+                    Author: McpToolResultHelper.GetOptionalString(args, "author", "agent:mcp"),
+                    SourceHeadingBlockId: McpToolResultHelper.GetNullableString(args, "source_heading_block_id"),
+                    TargetHeadingBlockId: McpToolResultHelper.GetNullableString(args, "target_heading_block_id"),
+                    Position: McpToolResultHelper.GetNullableString(args, "position"),
+                    CommentActionMode: McpToolResultHelper.GetNullableString(args, "comment_action_mode"),
+                    ReplacementText: McpToolResultHelper.GetNullableString(args, "replacement_text"),
+                    ResolveComment: McpToolResultHelper.GetOptionalBool(args, "resolve_comment"),
+                    TemplateValues: templateValues);
 
                 var (result, track) = await _wordStore.ManageSectionsAndTrackAsync(
                     workspaceId, branchId, documentId, req, McpToolResultHelper.GetNullableString(args, "commit_message"), ct);
@@ -770,7 +789,7 @@ public sealed class WordMcpToolModule : IMcpToolModule
             "document_id": { "type": "string", "minLength": 1 },
             "action": {
               "type": "string",
-              "enum": ["inspect", "export_markdown", "set_header_footer", "set_page_setup", "set_properties", "delete_blocks", "delete_comment", "reply_comment"]
+              "enum": ["inspect", "export_markdown", "set_header_footer", "set_page_setup", "set_properties", "delete_blocks", "delete_comment", "reply_comment", "reorder_section", "apply_comment_edit", "inspect_placeholders", "fill_template"]
             },
             "header_text": { "type": "string" },
             "footer_text": { "type": "string" },
@@ -792,6 +811,13 @@ public sealed class WordMcpToolModule : IMcpToolModule
             },
             "comment_id": { "type": "string" },
             "reply_text": { "type": "string" },
+            "source_heading_block_id": { "type": "string", "description": "Source heading block_id for action='reorder_section'." },
+            "target_heading_block_id": { "type": "string", "description": "Target heading block_id for action='reorder_section'." },
+            "position": { "type": "string", "enum": ["before", "after"] },
+            "comment_action_mode": { "type": "string", "enum": ["adopt", "rewrite"] },
+            "replacement_text": { "type": "string", "description": "Optional explicit replacement text for action='apply_comment_edit'." },
+            "resolve_comment": { "type": "boolean" },
+            "template_values": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Key-value map for action='fill_template'." },
             "author": { "type": "string", "default": "agent:mcp" },
             "commit_message": { "type": "string", "maxLength": 200 }
           },

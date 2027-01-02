@@ -56,6 +56,7 @@ const wsStatus = document.getElementById('ws-status');
 const viewModeButtons = document.querySelectorAll('[data-word-mode]');
 const btnReplayLast = document.getElementById('btn-replay-last');
 const btnWordMarkdown = document.getElementById('btn-word-markdown');
+const btnWordTemplate = document.getElementById('btn-word-template');
 const btnUpload = document.getElementById('btn-upload');
 const btnExportDoc = document.getElementById('btn-export-doc');
 const btnLangTopbar = document.getElementById('btn-lang-topbar');
@@ -91,6 +92,27 @@ const psPageNumCheck = document.getElementById('ps-pagenum-check');
 const btnClosePageSetup = document.getElementById('btn-close-pagesetup');
 const btnCancelPageSetup = document.getElementById('btn-cancel-pagesetup');
 const btnSubmitPageSetup = document.getElementById('btn-submit-pagesetup');
+
+// Template Fill & Batch Mail-Merge modal
+const templateModal = document.getElementById('template-fill-modal');
+const btnCloseTemplate = document.getElementById('btn-close-template');
+const btnTplRefresh = document.getElementById('btn-tpl-refresh');
+const btnTplInsertSample = document.getElementById('btn-tpl-insert-sample');
+const tplTabButtons = document.querySelectorAll('[data-tpl-tab]');
+const tplPanelSingle = document.getElementById('tpl-panel-single');
+const tplPanelBatch = document.getElementById('tpl-panel-batch');
+const tplDetectedSummary = document.getElementById('tpl-detected-summary');
+const tplFieldsHost = document.getElementById('tpl-fields-host');
+const tplStatusSingle = document.getElementById('tpl-status-single');
+const btnTplApply = document.getElementById('btn-tpl-apply');
+const btnTplDownload = document.getElementById('btn-tpl-download');
+const tplBatchJson = document.getElementById('tpl-batch-json');
+const btnTplAddRow = document.getElementById('btn-tpl-add-row');
+const tplBatchFormat = document.getElementById('tpl-batch-format');
+const tplBatchPattern = document.getElementById('tpl-batch-pattern');
+const tplStatusBatch = document.getElementById('tpl-status-batch');
+const btnTplBatchExport = document.getElementById('btn-tpl-batch-export');
+let detectedPlaceholders = [];
 
 function updateOutlineToggleUi() {
   const collapsed = shellEl.classList.contains('outline-collapsed');
@@ -241,7 +263,286 @@ const wordViewer = new WordRevisionViewer({
     pendingMediaAnchorBlockId = blockId;
     wordMediaInput?.click();
   },
+  getModelConfig: () => settingsCtrl.loadModelConfig(),
   onToast: (msg, isErr) => showToast(msg, isErr ? 'error' : 'success')
+});
+
+// Template Fill & Batch Mail-Merge Controller
+function setTemplateTab(tab) {
+  const isBatch = tab === 'batch';
+  tplTabButtons.forEach((btn) => {
+    const active = btn.getAttribute('data-tpl-tab') === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  tplPanelSingle?.classList.toggle('active', !isBatch);
+  tplPanelBatch?.classList.toggle('active', isBatch);
+}
+
+function buildSampleRecord(keys, idx) {
+  const rec = {};
+  (keys.length > 0 ? keys : ['client_name', 'contract_date', 'amount']).forEach((k) => {
+    if (/date|日期/i.test(k)) rec[k] = `2026-0${Math.min(idx, 9)}-15`;
+    else if (/amount|price|金额|total/i.test(k)) rec[k] = `${(idx * 12500).toLocaleString('en-US')}`;
+    else rec[k] = `${k}_${idx}`;
+  });
+  return rec;
+}
+
+function renderTemplatePlaceholderForm(result) {
+  detectedPlaceholders = result?.placeholders ?? [];
+  const total = result?.totalOccurrences ?? 0;
+
+  if (tplDetectedSummary) {
+    tplDetectedSummary.textContent = detectedPlaceholders.length > 0
+      ? t('word.template.detected', { fields: detectedPlaceholders.length, total })
+      : t('word.template.empty');
+  }
+
+  if (tplFieldsHost) {
+    tplFieldsHost.innerHTML = '';
+    if (detectedPlaceholders.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'word-muted';
+      emptyEl.textContent = t('word.template.empty');
+      tplFieldsHost.appendChild(emptyEl);
+    } else {
+      detectedPlaceholders.forEach((ph) => {
+        const row = document.createElement('label');
+        row.className = 'tpl-field-row';
+
+        const meta = document.createElement('div');
+        meta.className = 'tpl-field-meta';
+
+        const keySpan = document.createElement('span');
+        keySpan.className = 'tpl-field-key';
+        keySpan.textContent = `{{${ph.key}}}`;
+
+        const countSpan = document.createElement('span');
+        countSpan.className = 'tpl-field-count';
+        countSpan.textContent = t('word.template.fieldCount', { count: ph.count });
+
+        meta.appendChild(keySpan);
+        meta.appendChild(countSpan);
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'field-input';
+        input.setAttribute('data-tpl-key', ph.key);
+        input.placeholder = ph.key;
+
+        row.appendChild(meta);
+        row.appendChild(input);
+        tplFieldsHost.appendChild(row);
+      });
+    }
+  }
+
+  if (tplBatchJson) {
+    const keys = detectedPlaceholders.map((p) => p.key);
+    const sampleRows = [buildSampleRecord(keys, 1), buildSampleRecord(keys, 2)];
+    tplBatchJson.value = JSON.stringify(sampleRows, null, 2);
+  }
+}
+
+async function scanTemplatePlaceholders() {
+  if (tplStatusSingle) tplStatusSingle.textContent = '';
+  if (tplStatusBatch) tplStatusBatch.textContent = '';
+  const qs = new URLSearchParams({ documentId: currentDocId });
+  const res = await fetch(`/api/word/template/placeholders?${qs}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    showToast(err.error || t('word.template.failed'), 'error');
+    return;
+  }
+  const data = await res.json();
+  renderTemplatePlaceholderForm(data);
+}
+
+function collectSingleTemplateValues() {
+  const values = {};
+  tplFieldsHost?.querySelectorAll('input[data-tpl-key]').forEach((input) => {
+    const key = input.getAttribute('data-tpl-key');
+    const val = input.value;
+    if (key && val !== '') values[key] = val;
+  });
+  return values;
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function closeTemplateModal() {
+  templateModal?.classList.remove('open');
+}
+
+btnWordTemplate?.addEventListener('click', async () => {
+  setTemplateTab('single');
+  templateModal?.classList.add('open');
+  await scanTemplatePlaceholders();
+});
+btnCloseTemplate?.addEventListener('click', closeTemplateModal);
+templateModal?.addEventListener('click', (ev) => {
+  if (ev.target === templateModal) closeTemplateModal();
+});
+tplTabButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.getAttribute('data-tpl-tab');
+    if (tab) setTemplateTab(tab);
+  });
+});
+btnTplRefresh?.addEventListener('click', () => void scanTemplatePlaceholders());
+
+btnTplInsertSample?.addEventListener('click', async () => {
+  const res = await fetch('/api/word/insert-structure', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      workspaceId,
+      branchId,
+      documentId: currentDocId,
+      kind: 'paragraph',
+      text: 'Client: {{client_name}} | Date: {{contract_date}} | Total Amount: {{amount}}',
+      author: 'human:studio',
+      commitMessage: 'Insert sample template placeholders'
+    })
+  });
+  const payload = await res.json();
+  if (!res.ok) {
+    showToast(payload.error || t('word.template.failed'), 'error');
+    return;
+  }
+  if (payload.track?.projection) wordViewer.render(payload.track.projection);
+  else await wordViewer.load();
+  await historyCtrl.refreshTimeline();
+  await scanTemplatePlaceholders();
+  showToast(t('word.template.sampleInserted'), 'success');
+});
+
+btnTplApply?.addEventListener('click', async () => {
+  const values = collectSingleTemplateValues();
+  if (Object.keys(values).length === 0) {
+    if (tplStatusSingle) tplStatusSingle.textContent = t('word.template.needValues');
+    return;
+  }
+  const res = await fetch('/api/word/template/fill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      workspaceId,
+      branchId,
+      documentId: currentDocId,
+      values,
+      applyToDocument: true,
+      download: false,
+      author: 'human:studio'
+    })
+  });
+  const payload = await res.json();
+  if (!res.ok) {
+    showToast(payload.error || t('word.template.failed'), 'error');
+    return;
+  }
+  if (payload.track?.projection) wordViewer.render(payload.track.projection);
+  else await wordViewer.load();
+  await historyCtrl.refreshTimeline();
+  await scanTemplatePlaceholders();
+  const msg = t('word.template.applied', { count: payload.result?.replacedCount ?? 0 });
+  if (tplStatusSingle) tplStatusSingle.textContent = msg;
+  showToast(msg, 'success');
+});
+
+btnTplDownload?.addEventListener('click', async () => {
+  const values = collectSingleTemplateValues();
+  if (Object.keys(values).length === 0) {
+    if (tplStatusSingle) tplStatusSingle.textContent = t('word.template.needValues');
+    return;
+  }
+  const res = await fetch('/api/word/template/fill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      workspaceId,
+      branchId,
+      documentId: currentDocId,
+      values,
+      applyToDocument: false,
+      download: true,
+      author: 'human:studio'
+    })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    showToast(err.error || t('word.template.failed'), 'error');
+    return;
+  }
+  const blob = await res.blob();
+  triggerBlobDownload(blob, `${currentDocId}-filled.docx`);
+  const msg = t('word.template.exported');
+  if (tplStatusSingle) tplStatusSingle.textContent = msg;
+  showToast(msg, 'success');
+});
+
+btnTplAddRow?.addEventListener('click', () => {
+  if (!tplBatchJson) return;
+  let arr = [];
+  try {
+    const parsed = JSON.parse(tplBatchJson.value || '[]');
+    if (Array.isArray(parsed)) arr = parsed;
+  } catch {
+    arr = [];
+  }
+  const keys = detectedPlaceholders.map((p) => p.key);
+  arr.push(buildSampleRecord(keys, arr.length + 1));
+  tplBatchJson.value = JSON.stringify(arr, null, 2);
+});
+
+btnTplBatchExport?.addEventListener('click', async () => {
+  let records = null;
+  try {
+    const parsed = JSON.parse(tplBatchJson?.value || '[]');
+    if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((r) => r && typeof r === 'object' && !Array.isArray(r))) {
+      records = parsed;
+    }
+  } catch {
+    records = null;
+  }
+  if (!records) {
+    if (tplStatusBatch) tplStatusBatch.textContent = t('word.template.invalidJson');
+    showToast(t('word.template.invalidJson'), 'error');
+    return;
+  }
+  const outputFormat = tplBatchFormat?.value || 'zip';
+  const fileNamePattern = tplBatchPattern?.value?.trim() || null;
+  const res = await fetch('/api/word/template/mail-merge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      documentId: currentDocId,
+      records,
+      outputFormat,
+      fileNamePattern
+    })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    showToast(err.error || t('word.template.failed'), 'error');
+    return;
+  }
+  const blob = await res.blob();
+  const ext = outputFormat === 'merged_docx' ? 'merged.docx' : 'mailmerge.zip';
+  triggerBlobDownload(blob, `${currentDocId}-${ext}`);
+  const msg = t('word.template.batchExported', { count: records.length });
+  if (tplStatusBatch) tplStatusBatch.textContent = msg;
+  showToast(msg, 'success');
 });
 
 viewModeButtons.forEach((btn) => {

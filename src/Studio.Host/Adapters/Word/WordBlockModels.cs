@@ -208,7 +208,14 @@ public sealed record WordManageSectionsRequest(
     IReadOnlyList<string>? DeleteBlockIds = null,
     string? CommentId = null,
     string? ReplyText = null,
-    string Author = "agent:mcp");
+    string Author = "agent:mcp",
+    string? SourceHeadingBlockId = null,
+    string? TargetHeadingBlockId = null,
+    string? Position = null,
+    string? CommentActionMode = null,
+    string? ReplacementText = null,
+    bool? ResolveComment = null,
+    IReadOnlyDictionary<string, string>? TemplateValues = null);
 
 public sealed record WordManageSectionsResult(
     string Action,
@@ -217,7 +224,81 @@ public sealed record WordManageSectionsResult(
     WordPageSetupInfo? PageSetup = null,
     WordHeaderFooterInfo? HeaderFooter = null,
     WordDocumentPropertiesInfo? Properties = null,
-    string? Markdown = null);
+    string? Markdown = null,
+    WordReorderOutlineResult? Reorder = null,
+    WordApplyCommentResult? CommentApply = null,
+    WordTemplatePlaceholdersResult? Placeholders = null,
+    WordFillTemplateResult? TemplateFill = null);
+
+public sealed record WordReorderOutlineRequest(
+    string SourceHeadingBlockId,
+    string TargetHeadingBlockId,
+    string Position = "before",
+    string Author = "human:studio");
+
+public sealed record WordReorderOutlineResult(
+    string SourceHeadingBlockId,
+    string TargetHeadingBlockId,
+    string Position,
+    int MovedElementCount,
+    string SourceHeadingText,
+    string TargetHeadingText,
+    string Summary);
+
+public sealed record WordApplyCommentRequest(
+    string CommentId,
+    string Mode = "adopt",
+    string? ReplacementText = null,
+    bool ResolveComment = false,
+    string Author = "agent:word-ai");
+
+public sealed record WordApplyCommentResult(
+    string CommentId,
+    string BlockId,
+    string Mode,
+    string Source,
+    string OriginalText,
+    string AppliedText,
+    string? DeletedRevisionId,
+    string? InsertedRevisionId,
+    bool CommentResolved,
+    string Summary);
+
+public sealed record WordTemplatePlaceholderInfo(
+    string Key,
+    int Count,
+    IReadOnlyList<string> Locations);
+
+public sealed record WordTemplatePlaceholdersResult(
+    string DocumentId,
+    int TotalOccurrences,
+    IReadOnlyList<WordTemplatePlaceholderInfo> Placeholders);
+
+public sealed record WordFillTemplateRequest(
+    IReadOnlyDictionary<string, string> Values,
+    bool ApplyToDocument = true,
+    string Author = "human:studio");
+
+public sealed record WordFillTemplateResult(
+    string DocumentId,
+    int ReplacedCount,
+    IReadOnlyList<string> ReplacedKeys,
+    IReadOnlyList<string> UnmatchedKeys,
+    string Summary);
+
+public sealed record WordMailMergeRequest(
+    IReadOnlyList<IReadOnlyDictionary<string, string>> Records,
+    string OutputFormat = "zip",
+    string? FileNamePattern = null);
+
+public sealed record WordMailMergeResult(
+    string DocumentId,
+    string OutputFormat,
+    int RecordCount,
+    int TotalReplacements,
+    string FileName,
+    string ContentType,
+    byte[] Bytes);
 
 public sealed record WordInsertMediaRequest(
     string Base64Data,

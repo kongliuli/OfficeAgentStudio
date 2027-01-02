@@ -871,7 +871,7 @@ public sealed class OpenXmlWordEngine
         return list;
     }
 
-    private static List<(Paragraph Paragraph, string BlockId)> MapParagraphToBlockId(Body body)
+    internal static List<(Paragraph Paragraph, string BlockId)> MapParagraphToBlockId(Body body)
     {
         var map = new List<(Paragraph, string)>();
         var pIndex = 0;
@@ -911,7 +911,7 @@ public sealed class OpenXmlWordEngine
         return map;
     }
 
-    private static List<(Run Run, int Start, int End, string Text)> CollectDirectTextRuns(
+    internal static List<(Run Run, int Start, int End, string Text)> CollectDirectTextRuns(
         Paragraph paragraph,
         out string combinedText)
     {
@@ -970,7 +970,7 @@ public sealed class OpenXmlWordEngine
         return new RichRunFormatting(bold, italic, underline, strike, colorHex, fontSizePt, fontName, highlight);
     }
 
-    private static int? DetectHeadingLevel(Paragraph p)
+    internal static int? DetectHeadingLevel(Paragraph p)
     {
         var pPr = p.ParagraphProperties;
         var styleId = pPr?.ParagraphStyleId?.Val?.Value;
