@@ -45,7 +45,7 @@ public sealed class SkillMcpToolModule : IMcpToolModule
             var includeDisabled = args.TryGetProperty("include_disabled", out var incProp) &&
                                   incProp.ValueKind == JsonValueKind.True;
             var activeKinds = string.IsNullOrWhiteSpace(appKind) ? null : new[] { appKind };
-            var entries = _skillCatalog.ListSkills(activeKinds, includeDisabled);
+            var entries = _skillCatalog.ListSkills(activeKinds, includeDisabled, mcpOnly: true);
 
             return Task.FromResult(McpToolResultHelper.OkResult(new
             {
@@ -60,6 +60,9 @@ public sealed class SkillMcpToolModule : IMcpToolModule
                     recommended_tools = e.Metadata.RecommendedTools,
                     source = e.Source,
                     enabled = e.Enabled,
+                    quick_trigger = e.QuickTrigger,
+                    mcp_exposed = e.McpExposed,
+                    editable = e.Editable,
                     references = e.References,
                     size_bytes = e.SizeBytes
                 }).ToList()
@@ -71,6 +74,10 @@ public sealed class SkillMcpToolModule : IMcpToolModule
             var name = McpToolResultHelper.GetRequiredString(args, "name");
             var referencePath = McpToolResultHelper.GetNullableString(args, "reference_path");
             var loaded = _skillCatalog.LoadSkill(name, referencePath);
+            if (!loaded.McpExposed)
+            {
+                return Task.FromResult(McpToolResultHelper.ErrorResult($"Skill '{loaded.Name}' is not exposed to MCP."));
+            }
 
             return Task.FromResult(McpToolResultHelper.OkResult(new
             {
@@ -79,6 +86,9 @@ public sealed class SkillMcpToolModule : IMcpToolModule
                 reference_path = loaded.ReferencePath,
                 truncated = loaded.Truncated,
                 total_bytes = loaded.TotalBytes,
+                quick_trigger = loaded.QuickTrigger,
+                mcp_exposed = loaded.McpExposed,
+                editable = loaded.Editable,
                 metadata = new
                 {
                     name = loaded.Metadata.Name,

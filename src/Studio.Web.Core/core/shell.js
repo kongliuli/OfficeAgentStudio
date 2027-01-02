@@ -141,6 +141,9 @@ export class StudioShell {
       onUseSkill: (skillName) => {
         this.rightPanel.selectTab('assistant');
         this.chatPanel.insertSkillCommand(skillName);
+      },
+      onSkillsChanged: (skills) => {
+        this.chatPanel.setQuickTriggerSkills(skills);
       }
     });
 
@@ -412,7 +415,14 @@ export class StudioShell {
     }
 
     this.chatPanel.messages.push({ role: 'user', content: text });
-    this.chatPanel.messages.push({ role: 'assistant', content: t('chat.thinking') });
+    const streamMsg = {
+      role: 'assistant',
+      content: '',
+      steps: [],
+      isStreaming: true,
+      thinkingText: t('chat.thinking')
+    };
+    this.chatPanel.messages.push(streamMsg);
     const thinkingIdx = this.chatPanel.messages.length - 1;
     this.chatPanel.setBusy(true);
     this.chatPanel.renderMessages();
@@ -422,19 +432,104 @@ export class StudioShell {
       .filter((m) => !m.isError)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    try {
-      const data = await this.apiClient.sendChat({
-        workspaceId: this.workspaceId,
-        branchId: this.branchId,
-        documentId: this.documentId,
-        activeKinds: [this.adapter.kind],
-        activeSkill,
-        locale: getLocale(),
-        messages: wireMessages,
-        modelConfig: cfg
-      });
+    const requestPayload = {
+      workspaceId: this.workspaceId,
+      branchId: this.branchId,
+      documentId: this.documentId,
+      activeKinds: [this.adapter.kind],
+      activeSkill,
+      locale: getLocale(),
+      messages: wireMessages,
+      modelConfig: cfg
+    };
 
-      const steps = data?.steps ?? [];
+    const syncCanvasMotion = async (evt) => {
+      if (!evt) return;
+      this.replayEngine.upsertCursor({
+        cursorId: evt.cursorId || 'agent:chat',
+        agentName: evt.agentName || t('chat.title'),
+        anchor: evt.targetAnchor || null,
+        sheetName: evt.sheetName || null,
+        phase: evt.phase || 'executing',
+        statusLabel: evt.friendlyLabel || t('replay.pointerDefault'),
+        ttlMs: 12000
+      });
+      if (evt.targetAnchor) {
+        this.adapter.jumpToAnchor?.(evt.targetAnchor, evt);
+        this.replayEngine.refreshCursorPositions();
+      }
+      if (evt.snapshotJson) {
+        try {
+          await this.adapter.applySnapshot?.(evt.snapshotJson, { focusSheetName: evt.sheetName || null });
+        } catch { /* ignore adapter apply error during live stream */ }
+      }
+    };
+
+    try {
+      let data;
+      if (typeof this.apiClient.sendChatStream === 'function') {
+        data = await this.apiClient.sendChatStream(requestPayload, {
+          onThinking: (evt) => {
+            streamMsg.thinkingText = evt.message || t('chat.streamingThinking');
+            this.chatPanel.renderMessages();
+          },
+          onTextDelta: (evt) => {
+            if (typeof evt.delta === 'string') {
+              streamMsg.content += evt.delta;
+              streamMsg.thinkingText = '';
+              this.chatPanel.renderMessages();
+            }
+          },
+          onToolStart: (evt) => {
+            streamMsg.thinkingText = evt.friendlyLabel || t('chat.stepRunning');
+            streamMsg.steps.push({
+              callId: evt.callId || null,
+              toolName: evt.toolName,
+              friendlyLabel: evt.friendlyLabel,
+              argsSummary: evt.argsSummary || null,
+              status: 'running',
+              targetAnchor: evt.targetAnchor || null,
+              phase: evt.phase || 'executing',
+              sheetName: evt.sheetName || null
+            });
+            this.chatPanel.renderMessages();
+          },
+          onToolComplete: (evt) => {
+            const matchIdx = evt.callId
+              ? streamMsg.steps.findIndex((s) => s.callId === evt.callId)
+              : streamMsg.steps.findIndex((s) => s.toolName === evt.toolName && s.status === 'running');
+            const updatedStep = {
+              callId: evt.callId || null,
+              toolName: evt.toolName,
+              friendlyLabel: evt.friendlyLabel,
+              status: evt.status || 'done',
+              summary: evt.summary ?? null,
+              targetAnchor: evt.targetAnchor ?? null,
+              phase: evt.phase ?? null,
+              commitId: evt.commitId ?? null,
+              sheetName: evt.sheetName ?? null,
+              snapshotJson: evt.snapshotJson ?? null
+            };
+            if (matchIdx >= 0) {
+              streamMsg.steps[matchIdx] = { ...streamMsg.steps[matchIdx], ...updatedStep };
+            } else {
+              streamMsg.steps.push(updatedStep);
+            }
+            this.chatPanel.renderMessages();
+          },
+          onCanvasMotion: (evt) => {
+            void syncCanvasMotion(evt);
+          },
+          onApprovalRequired: (evt) => {
+            streamMsg.pendingApproval = evt.pendingApproval ?? null;
+            this.chatPanel.renderMessages();
+          }
+        });
+      } else {
+        data = await this.apiClient.sendChat(requestPayload);
+      }
+
+      const steps = Array.isArray(data?.steps) && data.steps.length > 0 ? data.steps : streamMsg.steps;
       const beforeCommitId = data?.beforeCommitId ?? null;
       const replayTitle = `${t('topbar.replay')}: ${text.slice(0, 20)}${text.length > 20 ? '…' : ''}`;
       if (steps.length > 0) {
@@ -443,11 +538,12 @@ export class StudioShell {
 
       this.chatPanel.messages[thinkingIdx] = {
         role: 'assistant',
-        content: data?.reply || t('chat.completed'),
+        content: data?.reply || streamMsg.content || t('chat.completed'),
         steps,
         beforeCommitId,
         replayTitle,
-        pendingApproval: data?.pendingApproval ?? null
+        pendingApproval: data?.pendingApproval ?? streamMsg.pendingApproval ?? null,
+        isStreaming: false
       };
 
       await this.refreshTimeline();
@@ -456,7 +552,9 @@ export class StudioShell {
       this.chatPanel.messages[thinkingIdx] = {
         role: 'assistant',
         content: t('chat.networkError', { message: err instanceof Error ? err.message : String(err) }),
-        isError: true
+        steps: streamMsg.steps,
+        isError: true,
+        isStreaming: false
       };
     } finally {
       this.chatPanel.setBusy(false);

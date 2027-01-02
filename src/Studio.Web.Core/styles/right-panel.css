@@ -365,6 +365,68 @@
   color: var(--oas-warning);
 }
 
+.oas-step-chip.is-running {
+  background: var(--oas-info-soft);
+  color: var(--oas-info);
+  animation: oas-pulse-soft 1.2s ease-in-out infinite;
+}
+
+.oas-stream-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--oas-text-xs);
+  color: var(--oas-accent);
+  padding: 2px 4px;
+}
+
+.oas-stream-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--oas-accent);
+  animation: oas-pulse-soft 1.1s ease-in-out infinite;
+}
+
+.oas-chat-bubble.is-streaming {
+  border-color: var(--oas-accent);
+}
+
+@keyframes oas-pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.oas-quick-skills-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: var(--oas-space-2);
+}
+
+.oas-quick-skills-label {
+  font-size: var(--oas-text-2xs);
+  color: var(--oas-text-muted);
+  font-weight: 600;
+}
+
+.oas-quick-skill-chip {
+  padding: 2px 8px;
+  border-radius: var(--oas-radius-pill);
+  border: 1px solid var(--oas-accent);
+  background: var(--oas-accent-subtle);
+  color: var(--oas-accent);
+  font-family: var(--oas-font-mono);
+  font-size: var(--oas-text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.oas-quick-skill-chip:hover {
+  background: var(--oas-accent-soft);
+}
+
 .oas-chat-composer-wrap {
   padding: var(--oas-space-2) var(--oas-space-3) var(--oas-space-3);
   border-top: 1px solid var(--oas-border-soft);
@@ -737,6 +799,120 @@
 .oas-skill-badge.is-builtin { background: var(--oas-accent-soft); color: var(--oas-accent); }
 .oas-skill-badge.is-workspace { background: var(--oas-success-soft); color: var(--oas-success); }
 .oas-skill-badge.is-external { background: var(--oas-warning-soft); color: var(--oas-warning); }
+.oas-skill-badge.is-editable { background: var(--oas-info-soft); color: var(--oas-info); }
+
+.oas-skill-controls {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.oas-skill-toggle-pill {
+  padding: 2px 7px;
+  border-radius: var(--oas-radius-pill);
+  border: 1px solid var(--oas-border-strong);
+  background: var(--oas-bg-subtle);
+  color: var(--oas-text-secondary);
+  font-family: inherit;
+  font-size: var(--oas-text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--oas-duration-fast) var(--oas-ease-standard),
+    color var(--oas-duration-fast) var(--oas-ease-standard),
+    border-color var(--oas-duration-fast) var(--oas-ease-standard);
+}
+
+.oas-skill-toggle-pill:hover {
+  background: var(--oas-bg-hover);
+  color: var(--oas-text-main);
+}
+
+.oas-skill-toggle-pill.is-quick.is-on {
+  background: var(--oas-warning-soft);
+  border-color: var(--oas-warning);
+  color: var(--oas-warning);
+}
+
+.oas-skill-toggle-pill.is-mcp.is-on {
+  background: var(--oas-success-soft);
+  border-color: var(--oas-success);
+  color: var(--oas-success);
+}
+
+.oas-skill-toggle-pill.is-action {
+  background: var(--oas-accent-subtle);
+  border-color: var(--oas-accent);
+  color: var(--oas-accent);
+}
+
+.oas-skill-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--oas-space-3);
+  background: var(--oas-bg-subtle);
+  border-bottom: 1px solid var(--oas-border-strong);
+  max-height: 55%;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.oas-skill-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.oas-skill-editor-title {
+  font-size: var(--oas-text-sm);
+  font-weight: 600;
+  color: var(--oas-text-main);
+}
+
+.oas-skill-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.oas-skill-editor-label {
+  font-size: var(--oas-text-2xs);
+  font-weight: 600;
+  color: var(--oas-text-secondary);
+}
+
+.oas-skill-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.oas-skill-editor-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--oas-text-xs);
+  color: var(--oas-text-main);
+  cursor: pointer;
+}
+
+.oas-skill-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.oas-skill-editor-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 
 .oas-skills-preview {
   border-top: 1px solid var(--oas-border-strong);

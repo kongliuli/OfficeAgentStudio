@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Studio.Core.Security;
 
@@ -30,7 +31,9 @@ public sealed partial class SkillCatalogService
     private readonly IReadOnlyList<string> _externalDirs;
     private readonly object _sync = new();
 
-    private Dictionary<string, bool> _enabledState = new(StringComparer.OrdinalIgnoreCase);
+    private sealed record SkillRuntimeState(bool Enabled = true, bool QuickTrigger = false, bool McpExposed = true);
+
+    private Dictionary<string, SkillRuntimeState> _skillStates = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, SkillEntry> _catalog = new(StringComparer.OrdinalIgnoreCase);
 
     [GeneratedRegex(@"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$", RegexOptions.CultureInvariant)]
@@ -60,7 +63,7 @@ public sealed partial class SkillCatalogService
     {
         lock (_sync)
         {
-            _enabledState = LoadEnabledStateLocked();
+            _skillStates = LoadSkillStatesLocked();
             var discovered = new Dictionary<string, SkillEntry>(StringComparer.OrdinalIgnoreCase);
 
             // Precedence: builtin < workspace < external
@@ -77,13 +80,17 @@ public sealed partial class SkillCatalogService
 
     public IReadOnlyList<SkillEntry> ListSkills(
         IEnumerable<string>? activeKinds = null,
-        bool includeDisabled = true)
+        bool includeDisabled = true,
+        bool mcpOnly = false,
+        bool quickTriggerOnly = false)
     {
         var normalizedKinds = NormalizeActiveKinds(activeKinds);
         lock (_sync)
         {
             return _catalog.Values
                 .Where(entry => includeDisabled || entry.Enabled)
+                .Where(entry => !mcpOnly || entry.McpExposed)
+                .Where(entry => !quickTriggerOnly || entry.QuickTrigger)
                 .Where(entry => MatchesKinds(entry.Metadata.Apps, normalizedKinds))
                 .OrderBy(entry => entry.Metadata.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -125,6 +132,12 @@ public sealed partial class SkillCatalogService
         }
 
         var (content, truncated, totalBytes) = ReadTextWithLimit(targetPath, MaxReadBytes);
+        string? body = null;
+        if (normalizedReference is null)
+        {
+            (_, body) = SkillFrontmatterParser.Parse(content, entry.Metadata.Name);
+        }
+
         return new SkillLoadResult(
             Name: entry.Metadata.Name,
             Source: entry.Source,
@@ -132,10 +145,22 @@ public sealed partial class SkillCatalogService
             Content: content,
             Truncated: truncated,
             TotalBytes: totalBytes,
-            Metadata: entry.Metadata);
+            Metadata: entry.Metadata,
+            Body: body,
+            Editable: entry.Editable,
+            Enabled: entry.Enabled,
+            QuickTrigger: entry.QuickTrigger,
+            McpExposed: entry.McpExposed);
     }
 
-    public SkillEntry SetEnabled(string name, bool enabled)
+    public SkillEntry SetEnabled(string name, bool enabled) =>
+        UpdateSkillConfig(name, enabled: enabled);
+
+    public SkillEntry UpdateSkillConfig(
+        string name,
+        bool? enabled = null,
+        bool? quickTrigger = null,
+        bool? mcpExposed = null)
     {
         ValidateSkillName(name);
         var key = name.Trim();
@@ -147,12 +172,154 @@ public sealed partial class SkillCatalogService
                 throw new KeyNotFoundException($"Skill '{key}' was not found.");
             }
 
-            _enabledState[existing.Metadata.Name] = enabled;
-            SaveEnabledStateLocked();
+            var currentState = _skillStates.TryGetValue(existing.Metadata.Name, out var st)
+                ? st
+                : new SkillRuntimeState(existing.Enabled, existing.QuickTrigger, existing.McpExposed);
 
-            var updated = existing with { Enabled = enabled };
+            var nextState = new SkillRuntimeState(
+                Enabled: enabled ?? currentState.Enabled,
+                QuickTrigger: quickTrigger ?? currentState.QuickTrigger,
+                McpExposed: mcpExposed ?? currentState.McpExposed);
+
+            _skillStates[existing.Metadata.Name] = nextState;
+            SaveSkillStatesLocked();
+
+            var updated = existing with
+            {
+                Enabled = nextState.Enabled,
+                QuickTrigger = nextState.QuickTrigger,
+                McpExposed = nextState.McpExposed
+            };
             _catalog[existing.Metadata.Name] = updated;
             return updated;
+        }
+    }
+
+    public SkillEntry CreateLocalSkill(SkillSaveRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateSkillName(request.Name);
+        var cleanName = request.Name.Trim();
+
+        if (string.IsNullOrWhiteSpace(_workspaceSkillsDir))
+        {
+            throw new InvalidOperationException("Workspace skills directory is not configured.");
+        }
+
+        var markdown = BuildMarkdownForSave(cleanName, request);
+        var bytes = Utf8NoBom.GetBytes(markdown);
+        if (bytes.Length > MaxImportBytes)
+        {
+            throw new ArgumentException($"Skill content exceeds maximum allowed size ({MaxImportBytes} bytes).", nameof(request));
+        }
+
+        lock (_sync)
+        {
+            if (_catalog.TryGetValue(cleanName, out var existing))
+            {
+                if (!existing.Editable)
+                {
+                    throw new UnauthorizedAccessException($"Skill '{cleanName}' is a read-only {existing.Source} skill and cannot be overwritten.");
+                }
+                throw new InvalidOperationException($"Local skill '{cleanName}' already exists.");
+            }
+
+            var targetDir = ResolveSafePathWithinRoot(_workspaceSkillsDir, cleanName);
+            Directory.CreateDirectory(targetDir);
+            var targetFile = ResolveSafePathWithinRoot(targetDir, SkillFileName);
+            DocumentIdGuard.WriteBytesAtomically(targetFile, bytes);
+
+            _skillStates[cleanName] = new SkillRuntimeState(
+                Enabled: request.Enabled ?? true,
+                QuickTrigger: request.QuickTrigger ?? false,
+                McpExposed: request.McpExposed ?? true);
+            SaveSkillStatesLocked();
+            Reload();
+
+            return _catalog[cleanName];
+        }
+    }
+
+    public SkillEntry UpdateLocalSkill(string name, SkillSaveRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateSkillName(name);
+        var cleanName = name.Trim();
+
+        if (string.IsNullOrWhiteSpace(_workspaceSkillsDir))
+        {
+            throw new InvalidOperationException("Workspace skills directory is not configured.");
+        }
+
+        var markdown = BuildMarkdownForSave(cleanName, request);
+        var bytes = Utf8NoBom.GetBytes(markdown);
+        if (bytes.Length > MaxImportBytes)
+        {
+            throw new ArgumentException($"Skill content exceeds maximum allowed size ({MaxImportBytes} bytes).", nameof(request));
+        }
+
+        lock (_sync)
+        {
+            if (!_catalog.TryGetValue(cleanName, out var existing))
+            {
+                throw new KeyNotFoundException($"Skill '{cleanName}' was not found.");
+            }
+
+            if (!existing.Editable)
+            {
+                throw new UnauthorizedAccessException($"Skill '{cleanName}' is a read-only {existing.Source} skill and cannot be edited.");
+            }
+
+            var targetDir = ResolveSafePathWithinRoot(_workspaceSkillsDir, cleanName);
+            Directory.CreateDirectory(targetDir);
+            var targetFile = ResolveSafePathWithinRoot(targetDir, SkillFileName);
+            DocumentIdGuard.WriteBytesAtomically(targetFile, bytes);
+
+            var currentState = _skillStates.TryGetValue(cleanName, out var st)
+                ? st
+                : new SkillRuntimeState(existing.Enabled, existing.QuickTrigger, existing.McpExposed);
+            _skillStates[cleanName] = new SkillRuntimeState(
+                Enabled: request.Enabled ?? currentState.Enabled,
+                QuickTrigger: request.QuickTrigger ?? currentState.QuickTrigger,
+                McpExposed: request.McpExposed ?? currentState.McpExposed);
+            SaveSkillStatesLocked();
+            Reload();
+
+            return _catalog[cleanName];
+        }
+    }
+
+    public void DeleteLocalSkill(string name)
+    {
+        ValidateSkillName(name);
+        var cleanName = name.Trim();
+
+        if (string.IsNullOrWhiteSpace(_workspaceSkillsDir))
+        {
+            throw new InvalidOperationException("Workspace skills directory is not configured.");
+        }
+
+        lock (_sync)
+        {
+            if (!_catalog.TryGetValue(cleanName, out var existing))
+            {
+                throw new KeyNotFoundException($"Skill '{cleanName}' was not found.");
+            }
+
+            if (!existing.Editable)
+            {
+                throw new UnauthorizedAccessException($"Skill '{cleanName}' is a read-only {existing.Source} skill and cannot be deleted.");
+            }
+
+            var targetDir = ResolveSafePathWithinRoot(_workspaceSkillsDir, cleanName);
+            if (Directory.Exists(targetDir))
+            {
+                Directory.Delete(targetDir, recursive: true);
+            }
+
+            _skillStates.Remove(cleanName);
+            SaveSkillStatesLocked();
+            Reload();
         }
     }
 
@@ -185,8 +352,8 @@ public sealed partial class SkillCatalogService
 
         lock (_sync)
         {
-            _enabledState.TryAdd(cleanName, true);
-            SaveEnabledStateLocked();
+            _skillStates.TryAdd(cleanName, new SkillRuntimeState(Enabled: true, QuickTrigger: false, McpExposed: true));
+            SaveSkillStatesLocked();
             Reload();
 
             if (_catalog.TryGetValue(cleanName, out var entry))
@@ -195,8 +362,54 @@ public sealed partial class SkillCatalogService
             }
 
             var (meta, _) = SkillFrontmatterParser.Parse(markdownContent, cleanName);
-            return new SkillEntry(meta, "workspace", targetDir, Enabled: true, References: [], SizeBytes: bytes.LongLength);
+            return new SkillEntry(meta, "workspace", targetDir, Enabled: true, References: [], SizeBytes: bytes.LongLength, QuickTrigger: false, McpExposed: true, Editable: true);
         }
+    }
+
+    private static string BuildMarkdownForSave(string cleanName, SkillSaveRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.MarkdownContent))
+        {
+            var (parsedMeta, parsedBody) = SkillFrontmatterParser.Parse(request.MarkdownContent, cleanName);
+            var normalizedMeta = parsedMeta with { Name = cleanName };
+            return SkillFrontmatterParser.ComposeMarkdown(normalizedMeta, parsedBody);
+        }
+
+        var body = request.Body?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            throw new ArgumentException("Skill instructions body cannot be empty.", nameof(request));
+        }
+
+        var apps = request.Apps?
+            .Where(a => !string.IsNullOrWhiteSpace(a))
+            .Select(NormalizeKindToken)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray() ?? [];
+        var triggers = request.Triggers?
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray() ?? [];
+        var tools = request.RecommendedTools?
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray() ?? [];
+        var maxRounds = Math.Clamp(
+            request.MaxRounds ?? SkillFrontmatterParser.DefaultMaxRounds,
+            SkillFrontmatterParser.MinMaxRounds,
+            SkillFrontmatterParser.MaxAllowedRounds);
+
+        var metadata = new SkillMetadata(
+            Name: cleanName,
+            Description: request.Description?.Trim() ?? string.Empty,
+            Apps: apps,
+            Triggers: triggers,
+            MaxRounds: maxRounds,
+            RecommendedTools: tools);
+
+        return SkillFrontmatterParser.ComposeMarkdown(metadata, body);
     }
 
     public static void ValidateSkillName(string name)
@@ -287,16 +500,21 @@ public sealed partial class SkillCatalogService
                 }
             }
 
-            var enabled = !_enabledState.TryGetValue(effectiveName, out var stateValue) || stateValue;
+            var runtimeState = _skillStates.TryGetValue(effectiveName, out var stateValue)
+                ? stateValue
+                : new SkillRuntimeState(Enabled: true, QuickTrigger: false, McpExposed: true);
             var references = DiscoverReferences(skillDir);
 
             target[effectiveName] = new SkillEntry(
                 Metadata: metadata,
                 Source: sourceLabel,
                 RootDirectory: skillDir,
-                Enabled: enabled,
+                Enabled: runtimeState.Enabled,
                 References: references,
-                SizeBytes: sizeBytes);
+                SizeBytes: sizeBytes,
+                QuickTrigger: runtimeState.QuickTrigger,
+                McpExposed: runtimeState.McpExposed,
+                Editable: string.Equals(sourceLabel, "workspace", StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -344,9 +562,9 @@ public sealed partial class SkillCatalogService
         return list;
     }
 
-    private Dictionary<string, bool> LoadEnabledStateLocked()
+    private Dictionary<string, SkillRuntimeState> LoadSkillStatesLocked()
     {
-        var state = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var state = new Dictionary<string, SkillRuntimeState>(StringComparer.OrdinalIgnoreCase);
         if (!File.Exists(_stateFilePath))
         {
             return state;
@@ -355,14 +573,22 @@ public sealed partial class SkillCatalogService
         try
         {
             var json = File.ReadAllText(_stateFilePath, Utf8NoBom);
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, bool>>(json, JsonOptions);
-            if (parsed is not null)
+            if (JsonNode.Parse(json) is JsonObject rootObj)
             {
-                foreach (var kv in parsed)
+                foreach (var kv in rootObj)
                 {
-                    if (!string.IsNullOrWhiteSpace(kv.Key))
+                    if (string.IsNullOrWhiteSpace(kv.Key) || kv.Value is null) continue;
+                    var key = kv.Key.Trim();
+                    if (kv.Value is JsonValue val && val.TryGetValue<bool>(out var legacyEnabled))
                     {
-                        state[kv.Key.Trim()] = kv.Value;
+                        state[key] = new SkillRuntimeState(Enabled: legacyEnabled, QuickTrigger: false, McpExposed: true);
+                    }
+                    else if (kv.Value is JsonObject stateObj)
+                    {
+                        var enabled = stateObj["enabled"]?.GetValue<bool>() ?? true;
+                        var quickTrigger = stateObj["quickTrigger"]?.GetValue<bool>() ?? false;
+                        var mcpExposed = stateObj["mcpExposed"]?.GetValue<bool>() ?? true;
+                        state[key] = new SkillRuntimeState(enabled, quickTrigger, mcpExposed);
                     }
                 }
             }
@@ -375,9 +601,9 @@ public sealed partial class SkillCatalogService
         return state;
     }
 
-    private void SaveEnabledStateLocked()
+    private void SaveSkillStatesLocked()
     {
-        var ordered = _enabledState
+        var ordered = _skillStates
             .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(ordered, JsonOptions);

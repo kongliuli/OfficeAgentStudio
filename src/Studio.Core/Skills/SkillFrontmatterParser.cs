@@ -120,6 +120,91 @@ public static class SkillFrontmatterParser
         return (metadata, body);
     }
 
+    public static string ComposeMarkdown(SkillMetadata metadata, string? body)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+
+        var sb = new StringBuilder();
+        sb.AppendLine("---");
+        sb.Append("name: ").AppendLine(QuoteYamlScalar(metadata.Name));
+        if (!string.IsNullOrWhiteSpace(metadata.Description))
+        {
+            sb.Append("description: ").AppendLine(QuoteYamlScalar(metadata.Description.Trim()));
+        }
+
+        if (metadata.Apps is { Count: > 0 })
+        {
+            var cleanApps = metadata.Apps
+                .Where(a => !string.IsNullOrWhiteSpace(a))
+                .Select(a => QuoteYamlScalar(a.Trim()))
+                .ToArray();
+            if (cleanApps.Length > 0)
+            {
+                sb.Append("apps: [").Append(string.Join(", ", cleanApps)).AppendLine("]");
+            }
+        }
+
+        if (metadata.Triggers is { Count: > 0 })
+        {
+            var cleanTriggers = metadata.Triggers
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Select(t => t.Trim())
+                .ToArray();
+            if (cleanTriggers.Length > 0)
+            {
+                sb.AppendLine("triggers:");
+                foreach (var trigger in cleanTriggers)
+                {
+                    sb.Append("  - ").AppendLine(QuoteYamlScalar(trigger));
+                }
+            }
+        }
+
+        var clampedRounds = Math.Clamp(metadata.MaxRounds, MinMaxRounds, MaxAllowedRounds);
+        sb.Append("max_rounds: ").AppendLine(clampedRounds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        if (metadata.RecommendedTools is { Count: > 0 })
+        {
+            var cleanTools = metadata.RecommendedTools
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Select(t => t.Trim())
+                .ToArray();
+            if (cleanTools.Length > 0)
+            {
+                sb.AppendLine("recommended_tools:");
+                foreach (var tool in cleanTools)
+                {
+                    sb.Append("  - ").AppendLine(QuoteYamlScalar(tool));
+                }
+            }
+        }
+
+        sb.AppendLine("---");
+        var normalizedBody = (body ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').TrimStart('\n');
+        if (!string.IsNullOrEmpty(normalizedBody))
+        {
+            sb.AppendLine();
+            sb.Append(normalizedBody);
+            if (!normalizedBody.EndsWith('\n'))
+            {
+                sb.AppendLine();
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static string QuoteYamlScalar(string value)
+    {
+        var escaped = value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal)
+            .Replace("\t", "\\t", StringComparison.Ordinal);
+        return $"\"{escaped}\"";
+    }
+
     private static SkillMetadata CreateDefaultMetadata(string fallbackName) =>
         new(
             Name: fallbackName,
