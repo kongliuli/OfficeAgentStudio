@@ -117,4 +117,24 @@
   --oas-z-popover: 40;
   --oas-z-modal: 50;
   --oas-z-toast: 60;
+
+  /* ── Compatibility Aliases for Product-Specific Canvas Stylesheets ── */
+  --bg-canvas: var(--oas-bg-canvas);
+  --bg-surface: var(--oas-bg-surface);
+  --bg-subtle: var(--oas-bg-subtle);
+  --bg-hover: var(--oas-bg-hover);
+  --border-soft: var(--oas-border-soft);
+  --border-strong: var(--oas-border-strong);
+  --text-main: var(--oas-text-main);
+  --text-secondary: var(--oas-text-secondary);
+  --text-muted: var(--oas-text-muted);
+  --accent: var(--oas-accent);
+  --accent-soft: var(--oas-accent-soft);
+  --amber: var(--oas-warning);
+  --amber-soft: var(--oas-warning-soft);
+  --red: var(--oas-danger);
+  --radius-md: var(--oas-radius-md);
+  --shadow-sm: var(--oas-shadow-sm);
+  --shadow-md: var(--oas-shadow-md);
+  --shadow-lg: var(--oas-shadow-lg);
 }

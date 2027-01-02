@@ -95,6 +95,9 @@ export function createModalityAdapter(config) {
     exportDocument: config.exportDocument || null,
     onLocaleChange: config.onLocaleChange || (() => {}),
     onRealtimeMessage: config.onRealtimeMessage || (async () => null),
-    getDemoReplayFrames: config.getDemoReplayFrames || null
+    onAfterChatTurn: config.onAfterChatTurn || (async () => {}),
+    getDemoReplayFrames: config.getDemoReplayFrames || null,
+    extraTabs: Array.isArray(config.extraTabs) ? config.extraTabs : [],
+    renderTopbarExtras: typeof config.renderTopbarExtras === 'function' ? config.renderTopbarExtras : null
   };
 }

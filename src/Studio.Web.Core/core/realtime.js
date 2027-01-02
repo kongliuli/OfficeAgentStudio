@@ -26,7 +26,7 @@ export class StudioRealtimeClient {
     if (this.wsUrl) return this.wsUrl;
     if (typeof location === 'undefined') return '';
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${location.host}/ws/canvas?workspaceId=${encodeURIComponent(this.workspaceId)}`;
+    return `${proto}//${location.host}/ws/canvas/${encodeURIComponent(this.workspaceId)}`;
   }
 
   connect() {

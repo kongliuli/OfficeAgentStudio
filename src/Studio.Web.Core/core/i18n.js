@@ -71,6 +71,8 @@ const MESSAGES = {
     'panel.tab.versions': '版本线',
     'panel.tab.skills': '技能',
     'panel.tab.cursors': '动态光标',
+    'panel.tab.review': '审阅',
+    'panel.tab.audit': '版式体检',
 
     // Import Loading & Drag-Drop
     'import.title': '正在高速导入文件…',
@@ -322,6 +324,8 @@ const MESSAGES = {
     'panel.tab.versions': 'Versions',
     'panel.tab.skills': 'Skills',
     'panel.tab.cursors': 'Cursors',
+    'panel.tab.review': 'Review',
+    'panel.tab.audit': 'Audit',
 
     // Import Loading & Drag-Drop
     'import.title': 'Importing file…',

@@ -1,111 +1,161 @@
 // src/Studio.Host/wwwroot/pdf-app.js
-// Standalone 智办 PDF (PdfAgent) workbench entrypoint
-import { PdfCanvasViewer } from './adapters/pdf-viewer.js?v=2.1.1';
-import { createStandaloneWorkbench } from './workbench-shell.js?v=2.1.1';
-import { t } from './i18n.js?v=2.1.1';
+// Standalone PdfAgent Workbench powered by Studio.Web.Core (zero Excel/Word/PPT dependencies)
 
-const pdfHost = document.getElementById('pdf-app');
-const btnExportBakedTop = document.getElementById('btn-export-baked-top');
-const btnExportRawTop = document.getElementById('btn-export-raw-top');
+import { PdfCanvasViewer } from './adapters/pdf-viewer.js?v=2.1.1';
+import { setLocale as setLegacyLocale, t as tLegacy } from './i18n.js?v=2.1.1';
+import {
+  mountStudioShell,
+  registerMessages,
+  getLocale,
+  t,
+  el
+} from './web-core/index.js?v=2.1.1';
+
+registerMessages({
+  'zh-CN': {
+    'pdf.topbar.bakedExport': '物理烘焙导出',
+    'pdf.topbar.downloadRaw': '下载原件',
+    'pdf.topbar.baking': '烘焙中…'
+  },
+  'en-US': {
+    'pdf.topbar.bakedExport': 'Baked Export',
+    'pdf.topbar.downloadRaw': 'Original',
+    'pdf.topbar.baking': 'Baking…'
+  }
+});
+
+setLegacyLocale(getLocale());
+
+const params = new URLSearchParams(location.search);
+const workspaceId = params.get('workspace') || 'pdf-main';
+const initialDocId = params.get('doc') || 'filing-q4-01';
+const initialBranchId = params.get('branch') || 'main';
 
 let pdfViewer = null;
+let shellCtx = null;
 
-const wb = createStandaloneWorkbench({
-  kind: 'pdf',
-  onLoadDocument: async (docId, forceReload) => {
-    if (!pdfViewer) return;
-    pdfViewer.setDocument(docId);
-    await pdfViewer.load(Boolean(forceReload));
-  },
-  onApplySnapshotPreview: async (snapshotJson) => {
-    if (!pdfViewer) return;
-    try {
-      const overlay = JSON.parse(snapshotJson);
-      await pdfViewer.applyOverlayUpdate({
-        documentId: wb.getState().documentId,
-        overlay
-      });
-    } catch { /* ignore */ }
-  },
-  onBranchChanged: (nextBranchId) => {
-    if (pdfViewer) pdfViewer.branchId = nextBranchId;
-  },
-  onLocaleChanged: () => {
-    pdfViewer?.refreshLocale?.();
-  },
-  onReplayNavigate: (frame) => {
-    if (!pdfViewer) return;
-    const m = /(?:page|p\.?|第)\s*(\d+)/i.exec(String(frame?.targetAnchor || frame?.anchor || ''));
-    const p = m ? Number(m[1]) : Number(frame?.pageNumber);
-    if (p && p >= 1) pdfViewer.scrollToPage(p);
-  },
-  onWsEvents: {
-    onPdfFocus: async (payload) => {
-      if (!pdfViewer) return;
-      if (payload?.documentId) wb.setDocumentId(payload.documentId);
-      await pdfViewer.applyFocusHighlight(payload);
-      wb.replayEngine.animateLivePointer({
-        visible: true,
-        phase: 'reading',
-        label: payload.statusLabel || t('replay.demo.pdf1')
-      });
+mountStudioShell({
+  container: document.getElementById('studio-root'),
+  workspaceId,
+  documentId: initialDocId,
+  branchId: initialBranchId,
+  adapter: {
+    kind: 'pdf',
+    defaultDocId: 'filing-q4-01',
+
+    getExportLabel() {
+      return t('pdf.topbar.bakedExport');
     },
-    onPdfOverlay: async (payload) => {
-      if (!pdfViewer) return;
-      if (payload?.documentId) wb.setDocumentId(payload.documentId);
-      await pdfViewer.applyOverlayUpdate(payload);
-      wb.replayEngine.animateLivePointer({
-        visible: true,
-        phase: 'executing',
-        label: t('replay.demo.pdf3')
+
+    renderTopbarExtras(ctx) {
+      const btnRaw = el('button', {
+        type: 'button',
+        className: 'oas-btn',
+        'data-i18n': 'pdf.topbar.downloadRaw',
+        text: t('pdf.topbar.downloadRaw'),
+        on: {
+          click: () => {
+            window.open(`/api/pdf/file?documentId=${encodeURIComponent(ctx.documentId)}`, '_blank', 'noopener');
+          }
+        }
       });
-      setTimeout(() => wb.replayEngine.animateLivePointer({ visible: false }), 1200);
-      await wb.refreshTimeline();
+      return { right: [btnRaw] };
     },
-    onPdfRenderPageImage: async (payload) => {
-      if (!pdfViewer || typeof pdfViewer.renderPageImageForRpc !== 'function') {
-        return {
-          status: 'canvas_unavailable',
-          page_number: payload?.page_number ?? 1,
-          fallback_hint: 'Open PdfAgent in the browser to capture a page image.'
-        };
+
+    async mount(container, ctx) {
+      shellCtx = ctx;
+      const pdfHost = el('div', { id: 'pdf-app', className: 'pdf-stage-host' });
+      container.appendChild(pdfHost);
+
+      pdfViewer = new PdfCanvasViewer({
+        container: pdfHost,
+        workspaceId: ctx.workspaceId,
+        branchId: ctx.branchId,
+        documentId: ctx.documentId,
+        onTrace: (tag, detail) => ctx.appendTrace(tag, detail),
+        onMutated: () => ctx.refreshTimeline(),
+        onToast: (msg, tone) => ctx.showToast(msg, tone)
+      });
+
+      await pdfViewer.load();
+    },
+
+    async loadDocument(docId, branchId) {
+      if (!pdfViewer) return;
+      pdfViewer.branchId = branchId;
+      pdfViewer.setDocument(docId);
+      await pdfViewer.load(true);
+    },
+
+    async applySnapshot(snapshotJson) {
+      if (!pdfViewer || !snapshotJson) return;
+      try {
+        const overlay = JSON.parse(snapshotJson);
+        await pdfViewer.applyOverlayUpdate({
+          documentId: shellCtx?.documentId || initialDocId,
+          overlay
+        });
+      } catch { /* ignore */ }
+    },
+
+    jumpToAnchor(anchor, meta) {
+      if (!pdfViewer) return;
+      const m = /(?:page|p\.?|第)\s*(\d+)/i.exec(String(anchor || ''));
+      const p = m ? Number(m[1]) : Number(meta?.pageNumber);
+      if (p && p >= 1) pdfViewer.scrollToPage(p);
+    },
+
+    async exportDocument() {
+      if (!pdfViewer) return;
+      await pdfViewer.exportBakedPdf();
+    },
+
+    onLocaleChange(locale) {
+      setLegacyLocale(locale);
+      pdfViewer?.refreshLocale?.();
+    },
+
+    async onRealtimeMessage(msg) {
+      const method = msg?.method || msg?.type;
+      const payload = msg?.params ?? msg?.payload ?? {};
+      if (!pdfViewer) return undefined;
+
+      if (method === 'pdf_focus_highlight') {
+        if (payload?.documentId) shellCtx?.setDocumentId(payload.documentId);
+        await pdfViewer.applyFocusHighlight(payload);
+        shellCtx?.animateLivePointer({
+          visible: true,
+          phase: 'reading',
+          label: payload.statusLabel || tLegacy('replay.demo.pdf1')
+        });
+        return undefined;
       }
-      return await pdfViewer.renderPageImageForRpc(payload);
+
+      if (method === 'pdf_render_overlay') {
+        if (payload?.documentId) shellCtx?.setDocumentId(payload.documentId);
+        await pdfViewer.applyOverlayUpdate(payload);
+        shellCtx?.animateLivePointer({
+          visible: true,
+          phase: 'executing',
+          label: tLegacy('replay.demo.pdf3')
+        });
+        setTimeout(() => shellCtx?.animateLivePointer({ visible: false }), 1200);
+        await shellCtx?.refreshTimeline();
+        return undefined;
+      }
+
+      if (method === 'pdf_render_page_image') {
+        if (typeof pdfViewer.renderPageImageForRpc !== 'function') {
+          return {
+            status: 'canvas_unavailable',
+            page_number: payload?.page_number ?? 1,
+            fallback_hint: 'Open PdfAgent in the browser to capture a page image.'
+          };
+        }
+        return await pdfViewer.renderPageImageForRpc(payload);
+      }
+
+      return undefined;
     }
   }
 });
-
-const initialState = wb.getState();
-pdfViewer = new PdfCanvasViewer({
-  container: pdfHost,
-  workspaceId: initialState.workspaceId,
-  branchId: initialState.branchId,
-  documentId: initialState.documentId,
-  onTrace: wb.appendTrace,
-  onMutated: () => wb.refreshTimeline(),
-  onToast: wb.showToast
-});
-
-btnExportBakedTop?.addEventListener('click', async () => {
-  if (!pdfViewer) return;
-  btnExportBakedTop.disabled = true;
-  const oldLabel = btnExportBakedTop.textContent;
-  btnExportBakedTop.textContent = t('pdf.tool.baking');
-  try {
-    await pdfViewer.exportBakedPdf();
-  } finally {
-    btnExportBakedTop.disabled = false;
-    btnExportBakedTop.textContent = oldLabel;
-  }
-});
-
-btnExportRawTop?.addEventListener('click', () => {
-  const docId = wb.getState().documentId;
-  window.open(`/api/pdf/file?documentId=${encodeURIComponent(docId)}`, '_blank', 'noopener');
-});
-
-(async () => {
-  await pdfViewer.load();
-  await wb.refreshDocumentCatalog();
-  await wb.refreshTimeline();
-})();

@@ -23,11 +23,22 @@ export class RightPanelController {
     this.isOpen = true;
     this.onTabChange = options.onTabChange || (() => {});
     this.onOpenChange = options.onOpenChange || (() => {});
+    const extraTabs = Array.isArray(options.extraTabs) ? options.extraTabs : [];
+    this.tabs = [...PANEL_TABS];
+    for (const extra of extraTabs) {
+      if (!extra?.id || this.tabs.some((tItem) => tItem.id === extra.id)) continue;
+      const insertAt = typeof extra.insertAt === 'number'
+        ? Math.max(0, Math.min(this.tabs.length, extra.insertAt))
+        : 1;
+      this.tabs.splice(insertAt, 0, extra);
+    }
 
     /** @type {Map<string, HTMLButtonElement>} */
     this._tabButtons = new Map();
     /** @type {Map<string, HTMLElement>} */
     this._tabPanels = new Map();
+    /** @type {Map<string, HTMLElement>} */
+    this._tabCounts = new Map();
     this._cursorCountEl = null;
 
     this.resizerEl = this._buildResizer();
@@ -76,7 +87,7 @@ export class RightPanelController {
 
     const body = el('div', { className: 'oas-tab-body' });
 
-    for (const tab of PANEL_TABS) {
+    for (const tab of this.tabs) {
       const tabId = `oas-tab-${tab.id}`;
       const panelId = `oas-tabpanel-${tab.id}`;
 
@@ -86,8 +97,10 @@ export class RightPanelController {
       ];
 
       if (tab.hasCount) {
-        this._cursorCountEl = el('span', { className: 'oas-tab-count oas-tabular-nums', text: '0' });
-        children.push(this._cursorCountEl);
+        const countEl = el('span', { className: 'oas-tab-count oas-tabular-nums', text: '0' });
+        this._tabCounts.set(tab.id, countEl);
+        if (tab.id === 'cursors') this._cursorCountEl = countEl;
+        children.push(countEl);
       }
 
       const btn = el('button', {
@@ -128,7 +141,7 @@ export class RightPanelController {
   }
 
   _handleTabKeyDown(ev, currentId) {
-    const ids = PANEL_TABS.map((item) => item.id);
+    const ids = this.tabs.map((item) => item.id);
     const idx = ids.indexOf(currentId);
     if (idx < 0) return;
 
@@ -192,9 +205,14 @@ export class RightPanelController {
   }
 
   setCursorCount(count) {
-    if (!this._cursorCountEl) return;
+    this.setTabCount('cursors', count);
+  }
+
+  setTabCount(tabId, count) {
+    const elCount = this._tabCounts.get(tabId);
+    if (!elCount) return;
     const n = Math.max(0, Number(count) || 0);
-    this._cursorCountEl.textContent = String(n);
-    this._cursorCountEl.classList.toggle('has-active', n > 0);
+    elCount.textContent = String(n);
+    elCount.classList.toggle('has-active', n > 0);
   }
 }

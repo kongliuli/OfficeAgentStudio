@@ -276,9 +276,6 @@ public static class ProductHostBootstrapper
         var underContentRoot = Path.Combine(env.ContentRootPath, "wwwroot");
         if (Directory.Exists(underContentRoot)) return underContentRoot;
 
-        var repoShared = Path.GetFullPath(Path.Combine(env.ContentRootPath, "..", "..", "Studio.Host", "wwwroot"));
-        if (Directory.Exists(repoShared)) return repoShared;
-
         return null;
     }
 

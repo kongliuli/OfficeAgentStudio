@@ -4,9 +4,16 @@
     <ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>
   </PropertyGroup>
 
+  <!-- Shared Studio.Web.Core runtime shell (zero-build ESM; excludes demo/tests/README) -->
   <ItemGroup>
-    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\**\*"
-                           Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProductWebCoreContent Include="..\..\Studio.Web.Core\index.js"
+                           Link="wwwroot/web-core/index.js" />
+    <ProductWebCoreContent Include="..\..\Studio.Web.Core\core\**\*"
+                           Link="wwwroot/web-core/core/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProductWebCoreContent Include="..\..\Studio.Web.Core\components\**\*"
+                           Link="wwwroot/web-core/components/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProductWebCoreContent Include="..\..\Studio.Web.Core\styles\**\*"
+                           Link="wwwroot/web-core/styles/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <Target Name="IsolateProductSkillsOnBuild"
@@ -14,11 +21,15 @@
           BeforeTargets="_CopyOutOfDateSourceItemsToOutputDirectory;_CopyOutOfDateSourceItemsToOutputDirectoryAlways">
     <ItemGroup>
       <_SourceItemsToCopyToOutputDirectory Remove="@(_SourceItemsToCopyToOutputDirectory)"
-        Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectory.TargetPath)').Replace('\','/').StartsWith('skills/', System.StringComparison.OrdinalIgnoreCase))" />
+        Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectory.TargetPath)').Replace('\','/').StartsWith('skills/', System.StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectory.TargetPath)').Replace('\','/').StartsWith('wwwroot/', System.StringComparison.OrdinalIgnoreCase))" />
       <_SourceItemsToCopyToOutputDirectoryAlways Remove="@(_SourceItemsToCopyToOutputDirectoryAlways)"
-        Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectoryAlways.TargetPath)').Replace('\','/').StartsWith('skills/', System.StringComparison.OrdinalIgnoreCase))" />
+        Condition="$([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectoryAlways.TargetPath)').Replace('\','/').StartsWith('skills/', System.StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(_SourceItemsToCopyToOutputDirectoryAlways.TargetPath)').Replace('\','/').StartsWith('wwwroot/', System.StringComparison.OrdinalIgnoreCase))" />
       <_SourceItemsToCopyToOutputDirectory Include="@(ProductSkillContent)">
         <TargetPath>%(ProductSkillContent.Link)</TargetPath>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </_SourceItemsToCopyToOutputDirectory>
+      <_SourceItemsToCopyToOutputDirectory Include="@(ProductWebCoreContent)">
+        <TargetPath>%(ProductWebCoreContent.Link)</TargetPath>
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       </_SourceItemsToCopyToOutputDirectory>
       <_SourceItemsToCopyToOutputDirectory Include="@(ProductWwwRootContent)">
@@ -32,11 +43,15 @@
           AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-        Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('skills/', System.StringComparison.OrdinalIgnoreCase))" />
+        Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('skills/', System.StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('wwwroot/', System.StringComparison.OrdinalIgnoreCase))" />
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
         Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Equals('appsettings.json', System.StringComparison.OrdinalIgnoreCase)) and !$([System.String]::Copy('%(ResolvedFileToPublish.FullPath)').StartsWith('$(MSBuildProjectDirectory)', System.StringComparison.OrdinalIgnoreCase))" />
       <ResolvedFileToPublish Include="@(ProductSkillContent)">
         <RelativePath>%(ProductSkillContent.Link)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Include="@(ProductWebCoreContent)">
+        <RelativePath>%(ProductWebCoreContent.Link)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
       <ResolvedFileToPublish Include="@(ProductWwwRootContent)">

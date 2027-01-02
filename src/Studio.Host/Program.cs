@@ -1,3 +1,4 @@
+using Microsoft.Extensions.FileProviders;
 using Studio.Core.GitEngine;
 using Studio.Core.Mcp;
 using Studio.Core.Observability;
@@ -77,6 +78,19 @@ app.Use(async (ctx, next) =>
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+var webCoreInWwwRoot = Path.Combine(app.Environment.WebRootPath ?? string.Empty, "web-core");
+if (!Directory.Exists(webCoreInWwwRoot))
+{
+    var repoWebCore = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "Studio.Web.Core"));
+    if (Directory.Exists(repoWebCore))
+    {
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = new PhysicalFileProvider(repoWebCore),
+            RequestPath = "/web-core"
+        });
+    }
+}
 app.MapGet("/excel", (IWebHostEnvironment env) =>
     Results.File(Path.Combine(env.WebRootPath, "excel.html"), "text/html; charset=utf-8"));
 app.MapGet("/word", (IWebHostEnvironment env) =>

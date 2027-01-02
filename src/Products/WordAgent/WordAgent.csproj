@@ -19,6 +19,15 @@
                          Link="skills/builtin/word-report-formatter/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\word.html" Link="wwwroot/word.html" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\word-app.js" Link="wwwroot/word-app.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\i18n.js" Link="wwwroot/i18n.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\adapters\word-viewer.js" Link="wwwroot/adapters/word-viewer.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\styles\word-deep.css" Link="wwwroot/styles/word-deep.css" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\styles\word-workbench.css" Link="wwwroot/styles/word-workbench.css" />
+  </ItemGroup>
+
   <Import Project="..\ProductHost.targets" />
 
 </Project>

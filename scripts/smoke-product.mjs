@@ -99,7 +99,7 @@ async function verifyMcpEndpoint(baseUrl, mcpPath, expectedCount, requiredTools 
   return tools.length;
 }
 
-async function verifyWebUiAndCsp(baseUrl, product) {
+async function verifyWebUiAndCsp(baseUrl, product, launchDir = null) {
   const route = product.standalone ? '/' : product.fallbackRoute;
   const res = await fetch(`${baseUrl}${route}`);
   const html = await res.text();
@@ -110,19 +110,35 @@ async function verifyWebUiAndCsp(baseUrl, product) {
   assert(res.headers.get('x-content-type-options') === 'nosniff', `${product.name} missing X-Content-Type-Options: nosniff`);
   assert(res.headers.get('referrer-policy') === 'no-referrer', `${product.name} missing Referrer-Policy: no-referrer`);
 
-  // Strict CSP meta tag & zero inline event handlers
+  // Strict CSP meta tag, zero inline event handlers, and zero inline style="..." attributes
   assert(
     html.includes('Content-Security-Policy') && html.includes("script-src 'self'"),
     `${product.name} HTML missing strict Content-Security-Policy meta tag`
   );
   const inlineHandlerMatch = /\son(?:click|error|load|change|submit|input)\s*=/i.exec(html);
   assert(!inlineHandlerMatch, `${product.name} HTML contains forbidden inline event handler: ${inlineHandlerMatch?.[0]}`);
+  const inlineStyleMatch = /\sstyle\s*=\s*["']/i.exec(html);
+  assert(!inlineStyleMatch, `${product.name} HTML contains forbidden inline style attribute: ${inlineStyleMatch?.[0]}`);
 
-  // Static assets
+  // Required isolated static assets
   for (const asset of product.staticAssets) {
     const assetRes = await fetch(`${baseUrl}${asset}`);
     await assetRes.body?.cancel();
     assert(assetRes.ok, `${product.name} static asset ${asset} returned HTTP ${assetRes.status}`);
+  }
+
+  // Forbidden cross-product static assets (must return 404 & not exist in wwwroot on disk)
+  if (product.standalone && Array.isArray(product.forbiddenAssets)) {
+    for (const forbidden of product.forbiddenAssets) {
+      const fRes = await fetch(`${baseUrl}${forbidden}`);
+      await fRes.body?.cancel();
+      assert(fRes.status === 404, `${product.name} leaked forbidden asset ${forbidden} (HTTP ${fRes.status})`);
+
+      if (launchDir) {
+        const diskPath = path.join(launchDir, 'wwwroot', forbidden.replace(/^\/+/, ''));
+        assert(!fs.existsSync(diskPath), `${product.name} leaked forbidden asset on disk: ${diskPath}`);
+      }
+    }
   }
 }
 
@@ -307,7 +323,7 @@ if (discovery.mode === 'unified-fallback') {
     await runWithHost(
       { label: product.name, launchDir, workingDir, assemblyName: product.assemblyName, port },
       async (baseUrl) => {
-        await verifyWebUiAndCsp(baseUrl, product);
+        await verifyWebUiAndCsp(baseUrl, product, launchDir);
         const count = await verifyMcpEndpoint(
           baseUrl,
           product.mcpPath,

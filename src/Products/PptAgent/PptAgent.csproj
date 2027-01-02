@@ -19,6 +19,14 @@
                          Link="skills/builtin/ppt-polish-and-audit/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\ppt.html" Link="wwwroot/ppt.html" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\ppt-app.js" Link="wwwroot/ppt-app.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\i18n.js" Link="wwwroot/i18n.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\adapters\ppt-viewer.js" Link="wwwroot/adapters/ppt-viewer.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\styles\ppt-deep.css" Link="wwwroot/styles/ppt-deep.css" />
+  </ItemGroup>
+
   <Import Project="..\ProductHost.targets" />
 
 </Project>
