@@ -32,7 +32,7 @@ public sealed class StudioPdfFontResolver : IFontResolver
         @"C:\Windows\Fonts\simkai.ttf",
         @"C:\Windows\Fonts\simfang.ttf",
         @"C:\Windows\Fonts\msyh.ttf",
-        // Linux standalone CJK TTF (prioritized ahead of .ttc for PDFsharp 6.1.1 compatibility)
+        // Linux standalone TrueType CJK fonts (skip .ttc collections for PDFsharp 6.1.1 stability)
         "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
         "/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf",
         "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
@@ -40,16 +40,13 @@ public sealed class StudioPdfFontResolver : IFontResolver
         "/usr/share/fonts/truetype/arphic/uming.ttf",
         "/usr/share/fonts/truetype/arphic/ukai.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttf",
-        // Fallback to standalone Latin TTF ahead of .ttc collections
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
+        // Fallback to standalone Latin TTF
         @"C:\Windows\Fonts\arial.ttf",
         @"C:\Windows\Fonts\segoeui.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
-        // Last-resort TTC candidates
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
+        "/usr/share/fonts/truetype/freefont/FreeSans.ttf"
     ];
 
     private static readonly string[] LatinCandidates =
@@ -59,6 +56,7 @@ public sealed class StudioPdfFontResolver : IFontResolver
         @"C:\Windows\Fonts\calibri.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
         @"C:\Windows\Fonts\simhei.ttf"
     ];
 
@@ -69,6 +67,7 @@ public sealed class StudioPdfFontResolver : IFontResolver
         @"C:\Windows\Fonts\calibrib.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
         @"C:\Windows\Fonts\arial.ttf",
         @"C:\Windows\Fonts\simhei.ttf"
     ];
@@ -125,7 +124,7 @@ public sealed class StudioPdfFontResolver : IFontResolver
                 try
                 {
                     var bytes = File.ReadAllBytes(path);
-                    if (bytes.Length > 0) return bytes;
+                    if (IsSupportedTrueTypeFont(bytes)) return bytes;
                 }
                 catch
                 {
@@ -135,6 +134,14 @@ public sealed class StudioPdfFontResolver : IFontResolver
 
             throw new InvalidOperationException($"No usable system font found for PDFsharp face '{key}'.");
         });
+    }
+
+    private static bool IsSupportedTrueTypeFont(byte[] bytes)
+    {
+        if (bytes.Length < 4) return false;
+        // Standard TrueType sfnt header (0x00010000) or Apple 'true' — skip TTC ('ttcf') and CFF ('OTTO')
+        return (bytes[0] == 0x00 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00)
+            || (bytes[0] == (byte)'t' && bytes[1] == (byte)'r' && bytes[2] == (byte)'u' && bytes[3] == (byte)'e');
     }
 
     public static XFont CreateFont(string text, double sizePt, bool bold = false)

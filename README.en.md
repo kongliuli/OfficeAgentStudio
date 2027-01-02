@@ -1,42 +1,65 @@
-# Office Agent Studio
+# Office Agent Studio (`v2.1.0`)
 
-Office Agent Studio is a local-first Office workbench for Excel, Word, PDF, and PowerPoint. It combines deterministic document projections, a hot SQLite history, a cold Git archive, and an MCP surface that works over Streamable HTTP or the stdio proxy.
+Office Agent Studio is a local-first, model-agnostic Office Agent workbench for Excel, Word, PDF, and PowerPoint. It combines deterministic document engines (including `WordDeepEngine`), a hot SQLite history, a cold Git archive, **48 MCP tools**, and **13 Agent Skills** over Streamable HTTP and `--stdio`.
 
-## Highlights
+## 4-Product Independent Architecture
 
-- Four isolated viewers with bilingual Chinese and English navigation.
-- 48 MCP tools with format-specific endpoints under `/mcp/excel` (16), `/mcp/word` (17), `/mcp/pdf` (16), and `/mcp/ppt` (17), plus `/mcp` exposing the full set.
-- Multi-agent concurrent cursors HUD (`/api/canvas/cursors`) with range selection boxes, follow/jump controls, and TTL fade-out.
-- Progressive-disclosure Agent Skills engine (`skill_list` / `skill_load`, `/skill-name` trigger, Skills panel) with **7 built-in skills** (including `excel-sheet-organizer`) plus **6 mounted high-star GitHub community skills** (`xlsx`, `docx`, `pptx`, `pdf` with `references/`, `doc-coauthoring` from `anthropics/skills`, and `invoice-organizer` from `ComposioHQ/awesome-claude-skills`) via `Studio:ExternalSkillDirs` (`13` total).
-- Deep Word editing (`word_format_blocks`, `word_manage_table`, `word_manage_sections`, `word_insert_media`, headers/footers/page setup, native lists, cell merge, comment reply/delete, Markdown export, and 3-column workbench with outline TOC & quick formatting bar).
-- Deep PPT editing (Theme/Master/Layout style resolution, recursive `GroupShape` traversal, tables, native OOXML charts) and deep PDF workflows (PDFsharp physical baked export, page merge/split/rotate/watermark/redaction, AcroForm read/write, XY-Cut layout & Markdown extraction, lazy-rendered reader with text layer and bookmarks).
-- Tracked Word revisions, PDF hidden-text alerts, OOXML archive limits, and SEP-2322 approval tickets for destructive actions.
-- Portable publish output and a repeatable smoke check for the launcher, five view routes, and 48 MCP tools.
+`OfficeAgentStudio` is organized around **4 completely independent products** in a single monorepo sharing a unified backend core (`Studio.Core`) and zero-build native ES Module frontend core (`Studio.Web.Core`), without a 4-in-1 launcher portal:
 
-## Start locally
+| Product | Format | Default Port | MCP Endpoint | MCP Tools | Dedicated Workbench Highlights |
+| :--- | :--- | ---: | :--- | ---: | :--- |
+| **ExcelAgent** | `.xlsx` | `5181` | `/mcp/excel` | **16** | `excel_write_table`, `excel_transform_range`, DFS formula cycle detection, multi-cursor presence |
+| **WordAgent** | `.docx` | `5182` | `/mcp/word` | **17** | `WordDeepEngine` (`word_format_blocks`, `word_manage_table`, `word_manage_sections`, `word_insert_media`), 3-column workbench with outline TOC, headers/footers, comment reply/delete, Markdown export |
+| **PdfAgent** | `.pdf` | `5183` | `/mcp/pdf` | **16** | PDFsharp physical baked export, merge/split/rotate/watermark/redaction, AcroForm read/write, XY-Cut layout & table Markdown extraction, lazy-rendered reader |
+| **PptAgent** | `.pptx` | `5184` | `/mcp/ppt` | **17** | Theme/Master/Layout style resolution, recursive `GroupShape` edits, slide creation, shapes/media, tables & native OOXML charts |
 
-Requirements are .NET 10 SDK and Git. From the repository root run
+- **Minimalist Per-Product UI**: Each product uses a clean **48px topbar**, a focused document canvas, a **right-side 4-Tab contextual panel** (converging LayerFS version graph, multi-cursor presence, AI motion replay, and Agent Skills), and a **floating AI replay capsule**, preserving zero-build native ES Modules, strict CSP (no inline event handlers), and bilingual `zh-CN` / `en-US` i18n.
+- **Current `main` Host Note**: While the standalone host projects (Loops 1–5) are still landing, `main` launches all 4 products through the unified host `src/Studio.Host` on port `5180` (`/?app=excel`, `/?app=word`, `/?app=pdf`, `/?app=ppt`), exposing all 4 isolated MCP endpoints (`/mcp/excel`, `/mcp/word`, `/mcp/pdf`, `/mcp/ppt`) plus `/mcp` (48 tools). All publish, smoke, and regression scripts auto-discover standalone product hosts when present and fall back cleanly to `Studio.Host`.
 
-```powershell
+## Highlights (`v2.1.0`)
+
+- **48 MCP Tools**: Strictly isolated per-product endpoints (`16` Excel, `17` Word, `16` PDF, `17` PPT; each includes 4 shared + 2 skill tools), plus `/mcp` exposing all 48 tools.
+- **13 Agent Skills** (`skill_list` / `skill_load`, `/skill-name` trigger): **7 built-in skills** (`excel-sheet-organizer`, `word-contract-redline`, `word-report-formatter`, `pdf-deep-analysis`, `pdf-contract-review`, `ppt-deck-builder`, `ppt-polish-and-audit`) plus **6 mounted community skills** (`xlsx`, `docx`, `pptx`, `pdf` with `references/`, `doc-coauthoring`, `invoice-organizer`) via `Studio:ExternalSkillDirs`.
+- **Multi-Agent Cursors & Floating Replay Capsule**: Live cursor presence (`/api/canvas/cursors`), selection highlights, follow/jump controls, and 0.5x / 1x / 2x replay.
+- **Security & Approvals**: Cross-platform `DocumentIdGuard` path-traversal protection, bounded OOXML archive/XML parsing, PDF hidden-text prompt-injection alerts, and single-use SEP-2322 approval tickets for destructive operations.
+
+## Start Locally
+
+Requirements: .NET 10 SDK, Git, and Node.js 22+ (for verification scripts). No frontend build step is required.
+
+### Current `main` Branch (`Studio.Host`)
+
+```bash
 dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://127.0.0.1:5180
 ```
 
-Open `http://127.0.0.1:5180/`. Query parameters select a viewer, for example `/?app=excel`, `/?app=word`, `/?app=pdf`, or `/?app=ppt`.
+Open `http://127.0.0.1:5180/?app=excel`, `/?app=word`, `/?app=pdf`, or `/?app=ppt`.
 
-## MCP configuration
+### Standalone 4-Product Hosts (`src/Products/*`)
+
+```bash
+dotnet run --project src/Products/ExcelAgent/ExcelAgent.csproj --urls http://127.0.0.1:5181
+dotnet run --project src/Products/WordAgent/WordAgent.csproj   --urls http://127.0.0.1:5182
+dotnet run --project src/Products/PdfAgent/PdfAgent.csproj     --urls http://127.0.0.1:5183
+dotnet run --project src/Products/PptAgent/PptAgent.csproj     --urls http://127.0.0.1:5184
+```
+
+## MCP Configuration
+
+### 4-Product Ports (`5181`–`5184`)
 
 ```json
 {
   "mcpServers": {
-    "office-excel": { "url": "http://127.0.0.1:5180/mcp/excel" },
-    "office-word": { "url": "http://127.0.0.1:5180/mcp/word" },
-    "office-pdf": { "url": "http://127.0.0.1:5180/mcp/pdf" },
-    "office-ppt": { "url": "http://127.0.0.1:5180/mcp/ppt" }
+    "excel-agent": { "url": "http://127.0.0.1:5181/mcp/excel" },
+    "word-agent":  { "url": "http://127.0.0.1:5182/mcp/word" },
+    "pdf-agent":   { "url": "http://127.0.0.1:5183/mcp/pdf" },
+    "ppt-agent":   { "url": "http://127.0.0.1:5184/mcp/ppt" }
   }
 }
 ```
 
-The stdio bridge can be started with `Studio.Host.exe --stdio --endpoint http://127.0.0.1:5180`. Keep the endpoint local when handling private documents.
+When running `Studio.Host` on `main`, replace the port with `5180` (e.g., `http://127.0.0.1:5180/mcp/excel`). For `--stdio` bridge usage, see `docs/agent-integration.md`.
 
 ## Independent product hosts
 
@@ -51,12 +74,22 @@ Each product executable also supports `--stdio` (automatically targeting its own
 
 ## Verification
 
-```powershell
-dotnet test OfficeAgentStudio.sln --nologo   # 71 xUnit tests
+```bash
+# Full cross-platform regression gate (docs-sync + 79 xUnit tests + Node unit + stdio + publish + 4-product smoke)
+node scripts/regression-gate.mjs --clean
+
+# Or run individual stages:
+dotnet test OfficeAgentStudio.sln --nologo   # 79 xUnit tests
+node src/Studio.Web.Core/tests/static-audit.test.mjs
 node scripts/test-excel-bridge-unit.mjs
 node scripts/test-stdio.mjs
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-local.ps1
+node scripts/publish-products.mjs
+node scripts/smoke-product.mjs --product all
 node scripts/smoke-published.mjs
 ```
 
-All generated pages and documentation retain the project attribution and MIT license. See `docs/QUICKSTART.md` for a first-run walkthrough and `docs/screenshots/` for architecture diagrams.
+See `docs/QUICKSTART.md` for a first-run walkthrough and `docs/screenshots/` for architecture diagrams.
+
+## License
+
+MIT

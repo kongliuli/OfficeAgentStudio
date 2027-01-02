@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased (Loop 2 — Isolated Product Backend Hosts)
+## Unreleased (Integrated 4-Product Architecture: Loops 1–6)
 
-- Split the monolithic backend into 4 independent .NET 10 executable product host projects (`src/Products/ExcelAgent`, `src/Products/WordAgent`, `src/Products/PdfAgent`, `src/Products/PptAgent`) wired into `OfficeAgentStudio.sln`, while keeping `Studio.Host` compiling and working unchanged.
-- Added shared product host abstractions (`ProductHostProfile`, `ProductHostScope`, `ProductHostBootstrapper`) enforcing strict per-product isolation across DI services (only registering the product's own engine/store, including `WordDeepEngine` in `WordAgent`), HTTP routes, workspace document catalog/upload/rollback, builtin skills, and `/mcp/{kind}` endpoints (with `/mcp` and foreign `/mcp/{other}` returning 404).
-- Added isolated runtime defaults per product host (`ExcelAgent`: `5181` / `.officegit-excel` / `excel-main`, `WordAgent`: `5182` / `.officegit-word` / `word-main`, `PdfAgent`: `5183` / `.officegit-pdf` / `pdf-main`, `PptAgent`: `5184` / `.officegit-ppt` / `ppt-main`) and updated `StdioMcpProxy` to resolve product-scoped `/mcp/{kind}` paths without double-appending `/mcp`.
-- Added `src/Products/ProductHost.targets` to strip cross-product/community skills and isolate each product's builtin skills in both build and publish outputs, plus per-product publish scripts (`scripts/publish-product.ps1`, `publish-excel.ps1`, `publish-word.ps1`, `publish-pdf.ps1`, `publish-ppt.ps1`).
-- Fixed cross-platform Linux build/test compatibility (`Studio.Host.csproj` `skills/builtin` & `skills/community` output links, `DocumentIdGuard.ResolveSafePath` backslash normalization, and `StudioPdfFontResolver` standalone Linux TTF CJK font priority ahead of `.ttc`).
-- Added 5 comprehensive xUnit isolation tests (`ProductHostIsolationTests`, total xUnit tests 66 → 71) verifying concurrent startup, DI/route/upload/rollback isolation, 48-tool MCP accounting + `WordDeepEngine` execution, `StdioMcpProxy` routing, and build-output skill isolation.
+- **Loop 1 (`Studio.Core` & `IMcpToolModule`)**: Extracted product-agnostic backend infrastructure (`GitEngine`, `Security`, `Skills`, `Bridge`, `Observability`, `Workspace`, `Agent`, `Mcp`) into `src/Studio.Core` and refactored all 48 MCP tools into pluggable `IMcpToolModule` plugins (`StudioCorePluginArchitectureTests`).
+- **Loop 2 (4 Isolated Product Backend Hosts)**: Split the backend into 4 independent .NET 10 executable host projects (`src/Products/ExcelAgent`, `src/Products/WordAgent`, `src/Products/PdfAgent`, `src/Products/PptAgent`) wired into `OfficeAgentStudio.sln`, with `ProductHostProfile`, `ProductHostScope`, `ProductHostBootstrapper`, `ProductHost.targets` (isolated builtin skills + `wwwroot/` packaging), per-product publish scripts (`scripts/publish-product.ps1`, `publish-excel.ps1`, `publish-word.ps1`, `publish-pdf.ps1`, `publish-ppt.ps1`), and 5 isolation tests (`ProductHostIsolationTests`).
+- **Loop 3 (`Studio.Web.Core`)**: Extracted zero-build native ES Module frontend core and minimal contextual shell under `src/Studio.Web.Core` with strict CSP and i18n parity static audits (`src/Studio.Web.Core/tests/static-audit.test.mjs`).
+- **Loop 4 (`ExcelAgent` & `WordAgent` Standalone UIs)**: Added standalone `/excel` and `/word` workbenches (`excel.html`, `word.html`, `excel-app.js`, `word-app.js`, `workbench-shared.js`, `WorkbenchContractsTests`) with isolated branch snapshots.
+- **Loop 5 (`PdfAgent` & `PptAgent` Standalone UIs)**: Added standalone `/pdf` and `/ppt` workbenches (`pdf.html`, `ppt.html`, `pdf-app.js`, `ppt-app.js`, `workbench-shell.js`) with merged bilingual i18n (`537` synchronized keys) and multi-cursor anchor projections.
+- **Loop 6 (Docs-Sync & Cross-Platform Regression Gate)**: Added `scripts/products.config.mjs`, `scripts/publish-products.mjs`, `scripts/smoke-product.mjs`, and `scripts/regression-gate.mjs`; aligned `StudioTelemetry.ServiceVersion` to `2.1.0`; fixed cross-platform Linux font/path handling; removed hardcoded local drive/install paths; expanded total xUnit tests from `66` to `79`.
 
 ## v2.1.0
 

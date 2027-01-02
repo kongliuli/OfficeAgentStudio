@@ -2,17 +2,28 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  REPO_ROOT,
+  STUDIO_METADATA,
+  findHeadlessBrowser,
+  getDotnetExe,
+  terminateProcess
+} from './products.config.mjs';
 
-const BASE_URL = 'http://localhost:5080';
+const BASE_URL = process.env.STUDIO_E2E_URL || 'http://127.0.0.1:5080';
 const WORKSPACE_ID = 'studio-main';
 const BRANCH_ID = 'main';
 const DOCUMENT_ID = 'fin-model-01';
 const SHEET_NAME = 'Sales';
 
-const ROOT = 'V:\\熔铸源码仓\\02-源码仓\\OfficeAgentStudio';
-const HOST_DLL = path.join(ROOT, 'src', 'Studio.Host', 'bin', 'Debug', 'net10.0', 'Studio.Host.dll');
-const EDGE_EXE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const DOTNET_EXE = 'C:\\Program Files\\dotnet\\dotnet.exe';
+const HOST_DIR = path.join(REPO_ROOT, 'src', 'Studio.Host');
+const HOST_DLL = path.join(HOST_DIR, 'bin', 'Debug', 'net10.0', 'Studio.Host.dll');
+const BROWSER_EXE = findHeadlessBrowser();
+const DOTNET_EXE = getDotnetExe();
+
+if (!BROWSER_EXE) {
+  throw new Error('No headless Chromium/Chrome/Edge browser found. Set CHROME_EXE or BROWSER_EXE.');
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -38,7 +49,7 @@ async function callMcpTool(name, args) {
     {
       'Mcp-Method': 'tools/call',
       'Mcp-Name': name,
-      'Mcp-Protocol-Version': '2026-07-28'
+      'Mcp-Protocol-Version': STUDIO_METADATA.stdioProtocolVersion
     }
   );
   if (resp.isError) {
@@ -53,7 +64,7 @@ async function waitForServerReady(timeoutMs = 15000) {
   while (Date.now() < deadline) {
     try {
       const d = await postJson(`${BASE_URL}/mcp`, {}, { 'Mcp-Method': 'server/discover' });
-      if (d.protocolVersion === '2026-07-28') return d;
+      if (d.protocolVersion === STUDIO_METADATA.stdioProtocolVersion) return d;
     } catch {
       await sleep(300);
     }
@@ -76,40 +87,47 @@ async function waitForCanvasConnected(timeoutMs = 25000) {
       await sleep(500);
     }
   }
-  throw new Error('Headless Edge canvas did not attach to /ws/canvas/studio-main in time.');
+  throw new Error('Headless browser canvas did not attach to /ws/canvas/studio-main in time.');
 }
 
-const edgeProfileDir = path.join(os.tmpdir(), `studio-edge-${Date.now()}`);
+const browserProfileDir = path.join(os.tmpdir(), `studio-browser-${Date.now()}`);
+const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oas-e2e-runner-'));
 const hostProc = spawn(DOTNET_EXE, [HOST_DLL, '--urls', BASE_URL], {
-  cwd: path.join(ROOT, 'src', 'Studio.Host'),
-  env: { ...process.env, PATH: `C:\\Program Files\\dotnet;C:\\Program Files\\Git\\cmd;${process.env.PATH ?? ''}` },
-  stdio: ['ignore', 'pipe', 'pipe']
+  cwd: HOST_DIR,
+  env: { ...process.env, Studio__DataDir: tempDataDir },
+  stdio: ['ignore', 'pipe', 'pipe'],
+  windowsHide: true
 });
 
-let edgeProc = null;
+let browserProc = null;
 const logs = [];
 hostProc.stdout.on('data', (d) => logs.push(`[host:out] ${d.toString().trim()}`));
 hostProc.stderr.on('data', (d) => logs.push(`[host:err] ${d.toString().trim()}`));
 
 try {
-  console.log('[1/6] Waiting for Studio.Host & MCP 2026-07-28 server/discover...');
+  console.log(`[1/6] Waiting for Studio.Host & MCP ${STUDIO_METADATA.stdioProtocolVersion} server/discover...`);
   const discover = await waitForServerReady();
-  assert(discover.protocolVersion === '2026-07-28', `Unexpected protocolVersion: ${discover.protocolVersion}`);
+  assert(discover.protocolVersion === STUDIO_METADATA.stdioProtocolVersion, `Unexpected protocolVersion: ${discover.protocolVersion}`);
   console.log(`  OK -> ${discover.serverInfo.name} v${discover.serverInfo.version}`);
 
   const listResp = await postJson(`${BASE_URL}/mcp`, {}, { 'Mcp-Method': 'tools/list' });
-  assert(Array.isArray(listResp.tools) && listResp.tools.length === 24, `Expected 24 tools, got ${listResp.tools?.length}`);
+  assert(
+    Array.isArray(listResp.tools) && listResp.tools.length === STUDIO_METADATA.totalMcpTools,
+    `Expected ${STUDIO_METADATA.totalMcpTools} tools, got ${listResp.tools?.length}`
+  );
   console.log(`  OK -> tools/list returned ${listResp.tools.length} registered tools`);
 
-  console.log('[2/6] Launching headless Edge to mount offline Univer canvas...');
-  edgeProc = spawn(EDGE_EXE, [
+  console.log(`[2/6] Launching headless browser (${BROWSER_EXE}) to mount offline Univer canvas...`);
+  const browserArgs = [
     '--headless=new',
     '--disable-gpu',
     '--no-first-run',
     '--no-default-browser-check',
-    `--user-data-dir=${edgeProfileDir}`,
-    `${BASE_URL}/?workspace=${WORKSPACE_ID}&doc=${DOCUMENT_ID}`
-  ], { stdio: 'ignore' });
+    `--user-data-dir=${browserProfileDir}`,
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+    `${BASE_URL}/?app=excel&workspace=${WORKSPACE_ID}&doc=${DOCUMENT_ID}`
+  ];
+  browserProc = spawn(BROWSER_EXE, browserArgs, { stdio: 'ignore' });
 
   const inspected = await waitForCanvasConnected();
   console.log(`  OK -> Canvas attached, sheets: ${inspected.sheets.map((s) => s.sheet_name).join(', ')}`);
@@ -189,10 +207,9 @@ try {
   console.error('Host logs:\n' + logs.join('\n'));
   process.exitCode = 1;
 } finally {
-  if (edgeProc) {
-    try { edgeProc.kill('SIGTERM'); } catch {}
-  }
-  try { hostProc.kill('SIGTERM'); } catch {}
-  await sleep(500);
-  try { fs.rmSync(edgeProfileDir, { recursive: true, force: true }); } catch {}
+  await terminateProcess(browserProc);
+  await terminateProcess(hostProc);
+  await sleep(300);
+  try { fs.rmSync(browserProfileDir, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(tempDataDir, { recursive: true, force: true }); } catch {}
 }

@@ -1,44 +1,65 @@
-# OfficeAgentStudio Quickstart
+# OfficeAgentStudio Quickstart (`v2.1.0`)
 
-## 1. Check the toolchain
+## 1. Check the Toolchain
 
-Use .NET 10 SDK and Git. The loop scripts use Node.js for contract and smoke checks. No front-end package installation is required.
+Requirements: **.NET 10 SDK**, **Git** (cold archive), and **Node.js 22+** (verification and smoke scripts). No frontend build chain or `npm install` is required.
 
-```powershell
+```bash
 dotnet --version
 node --version
 git --version
 ```
 
-## 2. Run the host
+## 2. Run Locally
 
-From the repository root
+### Current `main` Branch (`Studio.Host` Unified Host)
 
-```powershell
+From the repository root:
+
+```bash
 dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://127.0.0.1:5180
 ```
 
-Visit `http://127.0.0.1:5180/`. The `app` query selects Excel, Word, PDF, or PowerPoint. The host creates its local `.officegit` data directory beside the executable.
+Open one of the 4 dedicated workbenches:
+- Excel: `http://127.0.0.1:5180/?app=excel`
+- Word: `http://127.0.0.1:5180/?app=word`
+- PDF: `http://127.0.0.1:5180/?app=pdf`
+- PowerPoint: `http://127.0.0.1:5180/?app=ppt`
 
-To run an isolated single-product backend host instead (each with its own port, `.officegit-<kind>` data directory, builtin skills, and `/mcp/<kind>` endpoint):
+### 4-Product Independent Hosts (`src/Products/*`)
 
-```powershell
-dotnet run --project src/Products/ExcelAgent/ExcelAgent.csproj  # http://127.0.0.1:5181 (/mcp/excel)
-dotnet run --project src/Products/WordAgent/WordAgent.csproj    # http://127.0.0.1:5182 (/mcp/word)
-dotnet run --project src/Products/PdfAgent/PdfAgent.csproj      # http://127.0.0.1:5183 (/mcp/pdf)
-dotnet run --project src/Products/PptAgent/PptAgent.csproj      # http://127.0.0.1:5184 (/mcp/ppt)
+Each product runs independently with its own port, `.officegit-<kind>` data directory, builtin skills, and isolated `/mcp/{kind}` endpoint:
+
+```bash
+dotnet run --project src/Products/ExcelAgent/ExcelAgent.csproj --urls http://127.0.0.1:5181
+dotnet run --project src/Products/WordAgent/WordAgent.csproj   --urls http://127.0.0.1:5182
+dotnet run --project src/Products/PdfAgent/PdfAgent.csproj     --urls http://127.0.0.1:5183
+dotnet run --project src/Products/PptAgent/PptAgent.csproj     --urls http://127.0.0.1:5184
 ```
 
-## 3. Connect an MCP client
+The host creates its local `.officegit` data directory beside the content root (override with `Studio__DataDir`).
 
-Use one of the format-specific endpoints from `README.en.md`. On `Studio.Host`, `/mcp` exposes the complete tool set; on each isolated product host, only `/mcp/<kind>` is mapped and `--stdio` defaults to that product's endpoint.
+## 3. Connect an MCP Client
 
-## 4. Run verification
+Connect directly over Streamable HTTP to `/mcp/excel` (16 tools), `/mcp/word` (17 tools), `/mcp/pdf` (16 tools), or `/mcp/ppt` (17 tools), or use `/mcp` (48 tools) on `Studio.Host`. The `--stdio` proxy forwards JSON-RPC requests to the local HTTP endpoint. See `docs/agent-integration.md` for Magpie, Cursor, and Claude Desktop snippets.
 
-```powershell
+## 4. Run Automated Verification & Release Smoke
+
+### Cross-Platform Regression Gate (Linux / macOS / Windows)
+
+```bash
+# Runs docs-sync/path hygiene + 79 xUnit tests + Excel bridge unit + stdio proxy + publish + 4-product smoke
+node scripts/regression-gate.mjs --clean
+```
+
+### Individual Commands
+
+```bash
 dotnet test OfficeAgentStudio.sln --nologo
+node scripts/test-excel-bridge-unit.mjs
 node scripts/test-stdio.mjs
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-local.ps1
+node scripts/publish-products.mjs
+node scripts/smoke-product.mjs --product all
 node scripts/smoke-published.mjs
 
 # Optional: publish individual product hosts into publish/<ProductName>/
@@ -48,8 +69,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-pdf.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-ppt.ps1
 ```
 
-The publish script removes stale output, writes `publish/Studio.Host.exe`, and never deploys externally. The smoke script always terminates the process it starts. Keep `publish/`, `bin/`, `obj/`, and local history out of commits.
+On Windows PowerShell, you can also publish with:
 
-## 5. Safety notes
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-local.ps1
+node scripts/smoke-product.mjs --product all
+```
 
-Treat imported Office and PDF text as untrusted data. Destructive MCP operations require a matching approval ticket. Do not put credentials or private API keys in repository files.
+Both `scripts/publish-products.mjs` and `scripts/publish-local.ps1` auto-discover standalone product hosts (`ExcelAgent`, `WordAgent`, `PdfAgent`, `PptAgent`) when present and fall back to `Studio.Host` while Loops 1–5 are landing. Smoke scripts isolate runtime state in a temporary `Studio__DataDir` and always terminate spawned child processes. Keep `publish/`, `bin/`, `obj/`, and `.officegit/` out of commits.
+
+## 5. Safety Notes
+
+Treat imported Office and PDF text as untrusted data. Destructive MCP operations (table/block deletion, PDF redaction, shape clearing, sheet/row deletion) require a single-use SEP-2322 approval ticket. Never commit credentials, `.env` files, or API keys.

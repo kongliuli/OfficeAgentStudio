@@ -22,10 +22,19 @@
 
 ## 标准验证门禁
 
+```bash
+# 跨平台一键全量回归门禁（Docs-Sync/硬编码路径检查 + 66 项 xUnit + Excel Bridge + stdio + 发布与四产品冒烟）
+node scripts/regression-gate.mjs --clean
+```
+
 ```powershell
+# 或按步骤独立执行
 dotnet test OfficeAgentStudio.sln --nologo
 node scripts/test-excel-bridge-unit.mjs
 node scripts/test-stdio.mjs
+node scripts/publish-products.mjs
+node scripts/smoke-product.mjs --product all
+# Windows PowerShell 兼容发布命令：
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-local.ps1
 node scripts/smoke-published.mjs
 ```
