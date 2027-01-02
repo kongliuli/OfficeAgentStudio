@@ -284,8 +284,8 @@ async function main() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ checkVision: true })
       })).json();
-      assert.equal(liveProbe.reachable, true, `Live probe failed: ${liveProbe.messageEn}`);
-      console.log(`[PASS] Live probe succeeded (${liveProbe.latencyMs}ms)`);
+      assert.equal(liveProbe.probe?.reachable, true, `Live probe failed: ${liveProbe.probe?.messageEn}`);
+      console.log(`[PASS] Live probe succeeded (${liveProbe.probe?.latencyMs}ms)`);
 
       const liveChatRes = await fetch(`${hostBaseUrl}/api/chat`, {
         method: 'POST',
@@ -295,6 +295,11 @@ async function main() {
           branchId: 'main',
           documentId: 'deck-q4-01',
           messages: [{ role: 'user', content: 'Reply with exactly the word OK.' }],
+          modelConfig: {
+            baseUrl: (process.env.OPENAI_BASE_URL || process.env.STUDIO_LLM_BASE_URL || 'https://api.openai.com/v1').trim(),
+            apiKey: (process.env.OPENAI_API_KEY || '').trim(),
+            model: (process.env.OPENAI_MODEL || process.env.STUDIO_LLM_MODEL || 'gpt-4o-mini').trim()
+          },
           locale: 'en-US',
           stream: true
         })
@@ -314,7 +319,7 @@ async function main() {
         })
       });
       const liveVisJson = await liveVisRes.json();
-      console.log(`[INFO] Live Vision result: ok=${liveVisJson.ok} degraded=${liveVisJson.degraded} code=${liveVisJson.errorCode ?? 'none'}`);
+      console.log(`[INFO] Live Vision result: ok=${liveVisRes.ok} degraded=${liveVisJson.degraded} code=${liveVisJson.errorCode ?? 'none'}`);
     }
 
     assert.equal(hostLogs.includes(dummySecret), false, 'API key leaked in host stdout/stderr logs!');

@@ -262,12 +262,13 @@ export class SettingsModalController {
       });
       this._lastDiagnostics = result;
       this._renderDiagnostics(result);
+      const probe = result?.probe || result;
       this.appendTrace('llm.probe', {
-        reachable: result?.reachable,
-        degraded: result?.degraded,
-        statusCode: result?.statusCode,
-        latencyMs: result?.latencyMs,
-        errorCode: result?.errorCode ?? null
+        reachable: probe?.reachable,
+        degraded: result?.degraded ?? probe?.degraded,
+        statusCode: probe?.statusCode,
+        latencyMs: probe?.latencyMs,
+        errorCode: probe?.errorCode ?? null
       });
     } catch (err) {
       this._diagDetail.textContent = err instanceof Error ? err.message : t('settings.diagOffline');
