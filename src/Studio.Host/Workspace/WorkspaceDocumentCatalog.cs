@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Threading.Channels;
+using Studio.Core.GitEngine;
+using Studio.Core.Security;
 using Studio.Host.Adapters.Excel;
-using Studio.Host.GitEngine;
-using Studio.Host.Security;
 
 namespace Studio.Host.Workspace;
 
@@ -36,7 +36,7 @@ public sealed class WorkspaceDocumentCatalog
     private readonly string _pdfDocsDir;
     private readonly string _pptDocsDir;
     private readonly OpenXmlUniverConverter _excelConverter;
-    private readonly WorkbookComplexityGuard _complexityGuard;
+    private readonly IDocumentComplexityGuard _complexityGuard;
     private readonly SqliteHotSnapshotEngine _hotEngine;
     private readonly NativeGitColdRepository _coldRepo;
     private readonly DocumentLockRegistry _docLocks;
@@ -48,7 +48,7 @@ public sealed class WorkspaceDocumentCatalog
     public WorkspaceDocumentCatalog(
         string dataDir,
         OpenXmlUniverConverter excelConverter,
-        WorkbookComplexityGuard complexityGuard,
+        IDocumentComplexityGuard complexityGuard,
         SqliteHotSnapshotEngine hotEngine,
         NativeGitColdRepository coldRepo,
         DocumentLockRegistry? docLocks = null)
@@ -197,7 +197,7 @@ public sealed class WorkspaceDocumentCatalog
                 {
                     await WriteStreamToFileAsync(fileStream, stagingPath, ct);
 
-                    var assessment = _complexityGuard.Inspect(stagingPath);
+                    var assessment = _complexityGuard.InspectDocument(stagingPath);
                     complexityDecision = assessment.Decision.ToString();
                     complexityReasons = assessment.Reasons;
                     readOnlyLocked = assessment.Decision == CircuitBreakerDecision.LockReadOnly;

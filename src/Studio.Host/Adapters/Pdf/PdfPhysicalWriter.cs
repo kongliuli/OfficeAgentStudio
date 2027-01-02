@@ -26,22 +26,29 @@ public sealed class StudioPdfFontResolver : IFontResolver
 
     private static readonly string[] CjkCandidates =
     [
-        // Windows 独立 TTF（优先于 TTC，确保 PDFsharp 6.1.1 稳定解析并生成 ToUnicode CMap）
+        // Windows standalone TTF (preferred over TTC so PDFsharp 6.1.1 parses cleanly and generates ToUnicode CMap)
         @"C:\Windows\Fonts\simhei.ttf",
         @"C:\Windows\Fonts\Deng.ttf",
         @"C:\Windows\Fonts\simkai.ttf",
         @"C:\Windows\Fonts\simfang.ttf",
         @"C:\Windows\Fonts\msyh.ttf",
-        // Linux 常见 CJK 字体
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        // Linux standalone CJK TTF (prioritized ahead of .ttc for PDFsharp 6.1.1 compatibility)
+        "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
+        "/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        // 回退至 Latin TTF
+        "/usr/share/fonts/truetype/arphic/uming.ttf",
+        "/usr/share/fonts/truetype/arphic/ukai.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttf",
+        // Fallback to standalone Latin TTF ahead of .ttc collections
         @"C:\Windows\Fonts\arial.ttf",
         @"C:\Windows\Fonts\segoeui.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+        // Last-resort TTC candidates
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
     ];
 
     private static readonly string[] LatinCandidates =

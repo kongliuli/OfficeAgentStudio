@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Text.Json;
-using Studio.Host.GitEngine;
-using Studio.Host.Security;
+using Studio.Core.GitEngine;
+using Studio.Core.Security;
 
 namespace Studio.Host.Adapters.Ppt;
 

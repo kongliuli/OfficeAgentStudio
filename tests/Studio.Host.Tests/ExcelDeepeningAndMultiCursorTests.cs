@@ -1,11 +1,14 @@
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
+using Studio.Core.Bridge;
+using Studio.Core.GitEngine;
+using Studio.Core.Mcp;
+using Studio.Core.Security;
+using Studio.Core.Workspace;
 using Studio.Host.Adapters.Excel;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 using Studio.Host.Adapters.Word;
-using Studio.Host.Bridge;
-using Studio.Host.GitEngine;
 using Studio.Host.Mcp;
 using Studio.Host.Security;
 using Studio.Host.Workspace;
@@ -34,7 +37,7 @@ public sealed class ExcelDeepeningAndMultiCursorTests : IDisposable
     [Fact]
     public void McpToolRegistry_ExposesDeepenedExcelSchemaAndNewToolsWithIsolation()
     {
-        var excelTools = McpToolRegistry.GetToolsForKinds(["excel"]);
+        var excelTools = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetToolsForKinds(["excel"]);
         Assert.Equal(16, excelTools.Count);
 
         var byName = excelTools.ToDictionary(n => n!["name"]!.GetValue<string>(), n => n!.AsObject(), StringComparer.Ordinal);
@@ -146,7 +149,7 @@ public sealed class ExcelDeepeningAndMultiCursorTests : IDisposable
         var state = new WorkspaceStateRegistry("ws-1", "locked-doc");
         var httpAccessor = new HttpContextAccessor();
 
-        var executor = new StudioMcpToolExecutor(
+        var executor = StudioHostMcpExtensions.CreateFullSuiteExecutor(
             state, catalog, hotEngine, wordStore, pdfStore, pptStore,
             coldExporter, bridge, cursors, gate, httpAccessor);
 

@@ -1,6 +1,6 @@
 using System.Text;
+using Studio.Core.Skills;
 using Studio.Host.Mcp;
-using Studio.Host.Skills;
 using Xunit;
 
 namespace Studio.Host.Tests;
@@ -269,7 +269,7 @@ public sealed class SkillsEngineTests : IDisposable
     [InlineData("all")]
     public void McpToolRegistry_IncludesSkillToolsForEverySuite(string kind)
     {
-        var tools = McpToolRegistry.GetToolsForKinds(kind == "all" ? null : [kind]);
+        var tools = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetToolsForKinds(kind == "all" ? null : [kind]);
         var names = tools
             .Select(node => node?["name"]?.GetValue<string>())
             .Where(name => !string.IsNullOrWhiteSpace(name))
