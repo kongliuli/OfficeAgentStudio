@@ -20,7 +20,7 @@
 | 独立产品 | 文档类型 | 默认端口 | 独立 MCP 端点 | MCP 工具数 | 核心工作台能力 |
 | :--- | :--- | ---: | :--- | ---: | :--- |
 | **ExcelAgent**（智办表格） | `.xlsx` | `5181` | `/mcp/excel` | **19** | 跨表引用图谱 `excel_analyze_cross_sheet_refs`、公式根因排错 `excel_debug_formula`、原生公式动态透视表 `excel_create_pivot_summary`、多区域高亮与公式溯源动画、批量建表/区域变换 |
-| **WordAgent**（智办文档） | `.docx` | `5182` | `/mcp/word` | **17** | `WordDeepEngine` 深度排版/原生列表、表格 CRUD 与单元格合并、页眉页脚/页面设置、图片嵌入、批注回复删除、Markdown 导出、三栏文档工作台 |
+| **WordAgent**（智办文档） | `.docx` | `5182` | `/mcp/word` | **17** | `WordDeepEngine` 深度排版/原生列表、大纲拖拽/键盘重排、批注 AI 采纳/改写与回复删除、模板 `{{placeholder}}` 单份填充与批量套打、表格 CRUD 与单元格合并、页眉页脚/页面设置、图片嵌入、Markdown 导出、三栏文档工作台 |
 | **PdfAgent**（智办 PDF） | `.pdf` | `5183` | `/mcp/pdf` | **19** | PDFsharp 物理烘焙导出、页面合并/拆分/旋转/水印/不可逆脱敏、多文档差异对比、扫描件版面分析与视觉读页增强、AcroForm 单份/批量自动填报与扁平化、XY-Cut 双栏与表格提取、懒渲染阅读器 |
 | **PptAgent**（智办演示） | `.pptx` | `5184` | `/mcp/ppt` | **19** | Theme/Master/Layout 样式继承、母版一键换肤 `ppt_manage_theme`、演讲者模式（双计时器+提词器）、大纲一键成稿 `ppt_generate_deck_from_outline`、形状/媒体、表格与原生 OOXML 图表 |
 
@@ -34,6 +34,7 @@
 - **56 个 MCP 工具与严格套件隔离**：支持 Streamable HTTP 与 `--stdio` 双传输模式，每款产品仅暴露 `4 共享 + 2 Skills + 专属格式工具`：
   - `/mcp/excel`（**19** 工具）、`/mcp/word`（**17** 工具）、`/mcp/pdf`（**19** 工具）、`/mcp/ppt`（**19** 工具），兼容入口 `/mcp`（**56** 工具）。
 - **Agent Skills 渐进式披露引擎（共 15 套）**：兼容 `SKILL.md` 标准，内置 **9** 套领域 Skill（`excel-sheet-organizer`、`excel-formula-and-pivot-analyst`、`word-contract-redline`、`word-report-formatter`、`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`、`ppt-outline-to-deck`），并默认通过 `Studio:ExternalSkillDirs` 挂载 **6** 套开源社区 Skill（`xlsx`、`docx`、`pptx`、`pdf`、`doc-coauthoring`、`invoice-organizer`，见 `src/Studio.Core/Skills/community/UPSTREAM.md`）；支持 L1 目录注入、`/skill-name` 显式激活与 `skill_list` / `skill_load` 全端点暴露。
+- **流式 AI 对话与本地 Skill 可视化 CRUD**：内置 `Studio.Core` SSE 流式对话，并支持前端本地 `SKILL.md` 可视化 CRUD、快捷触发与 MCP 暴露开关配置。
 - **多 Agent 并发光标 HUD & 浮动重播胶囊**：AI 操作文档时伴随可视化光标漫游、选区高亮框与涟漪脉冲，支持 `/api/canvas/cursors` 多光标注册、跟随跳转与 0.5x / 1x / 2x 逐帧重播。
 - **类 LayerFS 分层 Git 拓扑线**：热轨 SQLite（增量补丁 + Base/Delta 分层）+ 冷轨原生 Git（OOXML 规范化归档），支持悬停高亮依赖链、任意节点分叉、语义对比与四格式统一回滚。
 - **安全与审批基线**：路径穿越与保留文件名校验（`DocumentIdGuard`）、有界 OOXML 解压与 XML 实体防护、PDF 隐藏文本提示词注入告警，以及高危破坏性操作（删表、删块、脱敏、清空形状等）的 SEP-2322 单次审批闸门。
@@ -59,10 +60,10 @@ dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://127.0.0.1:
 ```
 
 打开浏览器访问：
-- **智办表格**：`http://127.0.0.1:5180/?app=excel`
-- **智办文档**：`http://127.0.0.1:5180/?app=word`
-- **智办 PDF**：`http://127.0.0.1:5180/?app=pdf`
-- **智办演示**：`http://127.0.0.1:5180/?app=ppt`
+- **智办表格**：`http://127.0.0.1:5180/excel`
+- **智办文档**：`http://127.0.0.1:5180/word`
+- **智办 PDF**：`http://127.0.0.1:5180/pdf`
+- **智办演示**：`http://127.0.0.1:5180/ppt`
 
 ### 四产品独立宿主启动（`src/Products/*`）
 

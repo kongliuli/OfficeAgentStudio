@@ -9,7 +9,7 @@ Office Agent Studio is a local-first, model-agnostic Office Agent workbench for 
 | Product | Format | Default Port | MCP Endpoint | MCP Tools | Dedicated Workbench Highlights |
 | :--- | :--- | ---: | :--- | ---: | :--- |
 | **ExcelAgent** | `.xlsx` | `5181` | `/mcp/excel` | **19** | `excel_analyze_cross_sheet_refs`, `excel_debug_formula`, formula-backed `excel_create_pivot_summary`, animated formula lineage & multi-region highlight replay, `excel_write_table`, `excel_transform_range` |
-| **WordAgent** | `.docx` | `5182` | `/mcp/word` | **17** | `WordDeepEngine` (`word_format_blocks`, `word_manage_table`, `word_manage_sections`, `word_insert_media`), 3-column workbench with outline TOC, headers/footers, comment reply/delete, Markdown export |
+| **WordAgent** | `.docx` | `5182` | `/mcp/word` | **17** | `WordDeepEngine` (`word_format_blocks`, `word_manage_table`, `word_manage_sections`, `word_insert_media`), 3-column workbench with outline drag/keyboard section reordering, comment AI adopt/rewrite & reply/delete, template `{{placeholder}}` fill & batch mail-merge, headers/footers, Markdown export |
 | **PdfAgent** | `.pdf` | `5183` | `/mcp/pdf` | **19** | PDFsharp physical baked export, merge/split/rotate/watermark/redaction, multi-document diff review, scanned-page layout & visual reading assist, batch AcroForm auto-fill & flatten, XY-Cut table Markdown extraction, lazy-rendered reader |
 | **PptAgent** | `.pptx` | `5184` | `/mcp/ppt` | **19** | Theme/Master/Layout style resolution, one-click master theme skinning (`ppt_manage_theme`), Speaker Mode console, Outline-to-Deck (`ppt_generate_deck_from_outline`), shapes/media, tables & native OOXML charts |
 
@@ -20,6 +20,7 @@ Office Agent Studio is a local-first, model-agnostic Office Agent workbench for 
 
 - **56 MCP Tools**: Strictly isolated per-product endpoints (`19` Excel, `17` Word, `19` PDF, `19` PPT; each includes 4 shared + 2 skill tools), plus `/mcp` exposing all 56 tools.
 - **15 Agent Skills** (`skill_list` / `skill_load`, `/skill-name` trigger): **9 built-in skills** (`excel-sheet-organizer`, `excel-formula-and-pivot-analyst`, `word-contract-redline`, `word-report-formatter`, `pdf-deep-analysis`, `pdf-contract-review`, `ppt-deck-builder`, `ppt-polish-and-audit`, `ppt-outline-to-deck`) plus **6 mounted community skills** (`xlsx`, `docx`, `pptx`, `pdf` with `references/`, `doc-coauthoring`, `invoice-organizer`) via `Studio:ExternalSkillDirs`.
+- **Streaming Chat & Visual Skill CRUD**: Built-in `Studio.Core` SSE streaming chat alongside visual local `SKILL.md` CRUD with quick-trigger and MCP exposure toggles.
 - **Multi-Agent Cursors & Floating Replay Capsule**: Live cursor presence (`/api/canvas/cursors`), selection highlights, follow/jump controls, and 0.5x / 1x / 2x replay.
 - **Security & Approvals**: Cross-platform `DocumentIdGuard` path-traversal protection, bounded OOXML archive/XML parsing, PDF hidden-text prompt-injection alerts, and single-use SEP-2322 approval tickets for destructive operations.
 
@@ -33,7 +34,7 @@ Requirements: .NET 10 SDK, Git, and Node.js 22+ (for verification scripts). No f
 dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://127.0.0.1:5180
 ```
 
-Open `http://127.0.0.1:5180/?app=excel`, `/?app=word`, `/?app=pdf`, or `/?app=ppt`.
+Open `http://127.0.0.1:5180/excel`, `/word`, `/pdf`, or `/ppt`.
 
 ### Standalone 4-Product Hosts (`src/Products/*`)
 
@@ -75,13 +76,13 @@ Each product executable also supports `--stdio` (automatically targeting its own
 ## Verification
 
 ```bash
-# Full cross-platform regression gate (docs-sync + 89 xUnit tests + Node unit + stdio + publish + 4-product smoke)
+# Full cross-platform regression gate (docs-sync + 106 xUnit tests + 12 WebCore static audit + 17 Excel Bridge unit + stdio + publish + 4-product smoke)
 node scripts/regression-gate.mjs --clean
 
 # Or run individual stages:
-dotnet test OfficeAgentStudio.sln --nologo   # 89 xUnit tests
-node src/Studio.Web.Core/tests/static-audit.test.mjs
-node scripts/test-excel-bridge-unit.mjs
+dotnet test OfficeAgentStudio.sln --nologo   # 106 xUnit tests
+node src/Studio.Web.Core/tests/static-audit.test.mjs   # 12 WebCore static audit
+node scripts/test-excel-bridge-unit.mjs                # 17 Excel Bridge unit
 node scripts/test-stdio.mjs
 node scripts/publish-products.mjs
 node scripts/smoke-product.mjs --product all
