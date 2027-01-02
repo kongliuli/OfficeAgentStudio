@@ -225,6 +225,13 @@ export class ChatPanelController {
     this._inputEl.focus();
   }
 
+  dispatchPrompt(promptText) {
+    const text = String(promptText || '').trim();
+    if (!text) return;
+    this._inputEl.value = text;
+    this._triggerSend();
+  }
+
   _triggerSend() {
     if (this.isBusy) return;
     const text = this._inputEl.value.trim();

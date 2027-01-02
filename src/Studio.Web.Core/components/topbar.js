@@ -64,7 +64,12 @@ export class TopbarController {
       title: t('topbar.sync.title')
     }, this._syncDot, this._syncText);
 
+    this._leftExtraSlot = el('div', { className: 'oas-topbar-slot', hidden: true });
+    this._centerSlot = el('div', { className: 'oas-topbar-center', hidden: true });
+    this._rightExtraSlot = el('div', { className: 'oas-topbar-slot', hidden: true });
+
     const left = el('div', { className: 'oas-topbar-left' },
+      this._leftExtraSlot,
       identity,
       el('span', { className: 'oas-top-sep', 'aria-hidden': 'true' }),
       this._docSelect,
@@ -148,6 +153,7 @@ export class TopbarController {
 
     const right = el('div', { className: 'oas-topbar-right' },
       this._fileInput,
+      this._rightExtraSlot,
       this._btnReplay,
       this._btnImport,
       this._btnExport,
@@ -156,7 +162,25 @@ export class TopbarController {
       this._btnPanelToggle
     );
 
-    return el('header', { className: 'oas-topbar' }, left, right);
+    return el('header', { className: 'oas-topbar' }, left, this._centerSlot, right);
+  }
+
+  setExtras({ left = null, center = null, right = null } = {}) {
+    const mountSlot = (slot, content) => {
+      clear(slot);
+      if (!content) {
+        slot.hidden = true;
+        return;
+      }
+      const items = Array.isArray(content) ? content : [content];
+      for (const item of items) {
+        if (item) slot.appendChild(item);
+      }
+      slot.hidden = slot.childElementCount === 0;
+    };
+    mountSlot(this._leftExtraSlot, left);
+    mountSlot(this._centerSlot, center);
+    mountSlot(this._rightExtraSlot, right);
   }
 
   setDocuments(documents, activeDocId) {

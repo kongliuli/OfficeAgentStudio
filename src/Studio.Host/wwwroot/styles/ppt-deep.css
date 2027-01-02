@@ -1,6 +1,133 @@
 /* src/Studio.Host/wwwroot/styles/ppt-deep.css */
 /* Standalone PptAgent Workbench: 16:9 Slide Rail, Master/Theme Bar, Shape Inspector, Resizable Notes & Layout Audit */
 
+.ppt-stage-host {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--text-main);
+}
+
+.ppt-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.ppt-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 12px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ppt-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-pdf {
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-pdf:hover {
+  background: var(--bg-subtle);
+}
+
+.btn-pdf.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.ppt-stage-wrap {
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  background: var(--bg-subtle);
+  min-width: 0;
+}
+
+.ppt-slide-stage {
+  position: relative;
+  container-type: inline-size;
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 960px;
+  background: #ffffff;
+  box-shadow: var(--shadow-md);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.ppt-audit-panel-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.ppt-audit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.ppt-audit-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ppt-audit-empty {
+  padding: 14px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.ppt-audit-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .ppt-toolbar-left {
   display: inline-flex;
   align-items: center;

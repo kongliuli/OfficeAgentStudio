@@ -19,6 +19,16 @@
                          Link="skills/builtin/pdf-deep-analysis/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\pdf.html" Link="wwwroot/pdf.html" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\pdf-app.js" Link="wwwroot/pdf-app.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\i18n.js" Link="wwwroot/i18n.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\adapters\pdf-viewer.js" Link="wwwroot/adapters/pdf-viewer.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\styles\pdf-deep.css" Link="wwwroot/styles/pdf-deep.css" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\vendor\embedpdf\**\*"
+                           Link="wwwroot/vendor/embedpdf/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <Import Project="..\ProductHost.targets" />
 
 </Project>

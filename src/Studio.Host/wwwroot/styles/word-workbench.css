@@ -34,29 +34,28 @@
   font-weight: 600;
 }
 
-/* 3-Column Grid with Named Areas so #canvas-stage NEVER collapses to 0px */
-.word-workspace-body {
-  flex: 1;
+/* WordAgent Outline + Paper Split mounted inside Studio.Web.Core canvas-mount */
+.oas-canvas-mount {
+  overflow: hidden;
+}
+
+.word-stage-split {
+  flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  height: 100%;
   display: grid;
-  grid-template-columns: var(--outline-w, 240px) minmax(0, 1fr) 8px var(--right-w, 368px);
+  grid-template-columns: var(--outline-w, 240px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  grid-template-areas: "outline stage resizer context";
+  grid-template-areas: "outline paper";
   padding: 8px 10px 10px;
   gap: 0;
+  background: #edf1f7;
   transition: grid-template-columns 0.16s ease;
 }
 
-.word-shell.outline-collapsed .word-workspace-body {
-  grid-template-columns: 0px minmax(0, 1fr) 8px var(--right-w, 368px);
-}
-
-.word-shell.right-collapsed .word-workspace-body {
-  grid-template-columns: var(--outline-w, 240px) minmax(0, 1fr) 0px 0px;
-}
-
-.word-shell.outline-collapsed.right-collapsed .word-workspace-body {
-  grid-template-columns: 0px minmax(0, 1fr) 0px 0px;
+.word-stage-split.outline-collapsed {
+  grid-template-columns: 0px minmax(0, 1fr);
 }
 
 /* Left Column: Document Outline */
@@ -75,7 +74,7 @@
   transition: opacity 0.14s ease;
 }
 
-.word-shell.outline-collapsed .word-outline-pane {
+.word-stage-split.outline-collapsed .word-outline-pane {
   width: 0;
   min-width: 0;
   margin-right: 0;
@@ -86,15 +85,8 @@
   pointer-events: none;
 }
 
-.word-shell.right-collapsed .context-pane,
-.word-shell.right-collapsed .resizer {
-  width: 0;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  overflow: hidden;
-  opacity: 0;
-  pointer-events: none;
+.ps-flex-1 {
+  flex: 1 1 auto;
 }
 
 .word-outline-head {

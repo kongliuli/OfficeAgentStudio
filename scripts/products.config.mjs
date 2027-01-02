@@ -38,14 +38,26 @@ export const PRODUCTS = Object.freeze([
     ],
     forbiddenTools: ['word_propose_edit', 'pdf_read_pages', 'ppt_create_slide'],
     staticAssets: [
+      '/web-core/index.js',
+      '/web-core/styles/tokens.css',
+      '/web-core/styles/shell.css',
       '/excel-app.js',
-      '/workbench-shared.js',
-      '/i18n.js',
       '/univer-bridge.js',
-      '/styles/workbench-base.css',
       '/styles/excel-workbench.css',
-      '/vendor/univer-sheets-core.css',
-      '/vendor/univer-sheets-bundle.mjs'
+      '/vendor/univer-sheets-bundle.mjs',
+      '/vendor/univer-sheets-core.css'
+    ],
+    forbiddenAssets: [
+      '/vendor/embedpdf/pdfium.wasm',
+      '/vendor/embedpdf/pdfium.browser.mjs',
+      '/adapters/word-viewer.js',
+      '/adapters/pdf-viewer.js',
+      '/adapters/ppt-viewer.js',
+      '/word.html',
+      '/pdf.html',
+      '/ppt.html',
+      '/app.js',
+      '/styles/studio.css'
     ]
   }),
   Object.freeze({
@@ -68,13 +80,26 @@ export const PRODUCTS = Object.freeze([
     ],
     forbiddenTools: ['excel_apply_edits', 'pdf_read_pages', 'ppt_create_slide'],
     staticAssets: [
+      '/web-core/index.js',
+      '/web-core/styles/tokens.css',
+      '/web-core/styles/shell.css',
       '/word-app.js',
-      '/workbench-shared.js',
       '/i18n.js',
-      '/adapters/word-viewer.js',
-      '/styles/workbench-base.css',
       '/styles/word-deep.css',
-      '/styles/word-workbench.css'
+      '/styles/word-workbench.css',
+      '/adapters/word-viewer.js'
+    ],
+    forbiddenAssets: [
+      '/vendor/univer-sheets-bundle.mjs',
+      '/vendor/embedpdf/pdfium.wasm',
+      '/univer-bridge.js',
+      '/adapters/pdf-viewer.js',
+      '/adapters/ppt-viewer.js',
+      '/excel.html',
+      '/pdf.html',
+      '/ppt.html',
+      '/app.js',
+      '/styles/studio.css'
     ]
   }),
   Object.freeze({
@@ -96,15 +121,25 @@ export const PRODUCTS = Object.freeze([
     ],
     forbiddenTools: ['excel_apply_edits', 'word_propose_edit', 'ppt_create_slide'],
     staticAssets: [
+      '/web-core/index.js',
+      '/web-core/styles/tokens.css',
+      '/web-core/styles/shell.css',
       '/pdf-app.js',
-      '/workbench-shell.js',
       '/i18n.js',
-      '/adapters/pdf-viewer.js',
-      '/styles/studio.css',
-      '/styles/skills.css',
       '/styles/pdf-deep.css',
-      '/styles/workbench-shared.css',
+      '/adapters/pdf-viewer.js',
       '/vendor/embedpdf/pdfium.wasm'
+    ],
+    forbiddenAssets: [
+      '/vendor/univer-sheets-bundle.mjs',
+      '/univer-bridge.js',
+      '/adapters/word-viewer.js',
+      '/adapters/ppt-viewer.js',
+      '/excel.html',
+      '/word.html',
+      '/ppt.html',
+      '/app.js',
+      '/styles/studio.css'
     ]
   }),
   Object.freeze({
@@ -126,14 +161,25 @@ export const PRODUCTS = Object.freeze([
     ],
     forbiddenTools: ['excel_apply_edits', 'word_propose_edit', 'pdf_read_pages'],
     staticAssets: [
+      '/web-core/index.js',
+      '/web-core/styles/tokens.css',
+      '/web-core/styles/shell.css',
       '/ppt-app.js',
-      '/workbench-shell.js',
       '/i18n.js',
-      '/adapters/ppt-viewer.js',
-      '/styles/studio.css',
-      '/styles/skills.css',
       '/styles/ppt-deep.css',
-      '/styles/workbench-shared.css'
+      '/adapters/ppt-viewer.js'
+    ],
+    forbiddenAssets: [
+      '/vendor/univer-sheets-bundle.mjs',
+      '/vendor/embedpdf/pdfium.wasm',
+      '/univer-bridge.js',
+      '/adapters/word-viewer.js',
+      '/adapters/pdf-viewer.js',
+      '/excel.html',
+      '/word.html',
+      '/pdf.html',
+      '/app.js',
+      '/styles/studio.css'
     ]
   })
 ]);

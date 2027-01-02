@@ -90,6 +90,7 @@ export class StudioShell {
     // 5. Unified Right-Side Docked 4-Tab Contextual Panel
     this.rightPanel = new RightPanelController({
       initialTab,
+      extraTabs: this.adapter.extraTabs,
       onTabChange: (tabId) => {
         this.events.emit('tab:change', { tabId });
         if (tabId === 'versions') void this.refreshTimeline();
@@ -194,15 +195,38 @@ export class StudioShell {
     // Mount product modality adapter into canvas stage
     const adapterContext = {
       workspaceId: this.workspaceId,
-      documentId: this.documentId,
-      branchId: this.branchId,
+      get documentId() { return shellSelf.documentId; },
+      get branchId() { return shellSelf.branchId; },
       apiClient: this.apiClient,
       events: this.events,
+      replayEngine: this.replayEngine,
+      topbar: this.topbar,
+      rightPanel: this.rightPanel,
       showToast: (msg, tone) => this.overlays.showToast(msg, tone),
       appendTrace: (tag, detail) => this.settingsModal.appendTrace(tag, detail),
       refreshTimeline: () => this.refreshTimeline(),
-      selectTab: (tabId) => this.rightPanel.selectTab(tabId)
+      refreshDocumentCatalog: () => this.refreshDocumentCatalog(),
+      refreshApprovals: () => this.refreshApprovals(),
+      selectTab: (tabId) => this.rightPanel.selectTab(tabId),
+      setTabCount: (tabId, count) => this.rightPanel.setTabCount(tabId, count),
+      getPanelContainer: (tabId) => this.rightPanel.getPanelContainer(tabId),
+      setDocumentId: (docId) => this.setDocumentId(docId),
+      setSyncState: (state) => this.topbar.setSyncState(state),
+      syncCursors: (cursors) => this.replayEngine.syncCursors(cursors),
+      animateLivePointer: (evt) => this.replayEngine.animateLivePointer(evt),
+      dispatchAiPrompt: (prompt) => this.dispatchAiPrompt(prompt),
+      saveCheckpoint: (message, silent) => this._saveCheckpointDirect(message, silent)
     };
+    const shellSelf = this;
+
+    if (typeof this.adapter.renderTopbarExtras === 'function') {
+      const extras = this.adapter.renderTopbarExtras(adapterContext);
+      if (extras) {
+        this.topbar.setExtras(extras);
+        applyI18nToDom(this.topbar.root);
+      }
+    }
+
     Promise.resolve(this.adapter.mount(this.canvasMountEl, adapterContext)).catch((err) => {
       this.settingsModal.appendTrace('adapter.mount.err', String(err));
     });
@@ -546,6 +570,7 @@ export class StudioShell {
         isStreaming: false
       };
 
+      await this.adapter.onAfterChatTurn?.(data);
       await this.refreshTimeline();
       await this.refreshApprovals();
     } catch (err) {
@@ -826,28 +851,82 @@ export class StudioShell {
     } catch { /* ignore */ }
   }
 
+  async _saveCheckpointDirect(message, silent = false) {
+    const snapshotJson = this.adapter.getSnapshot?.();
+    if (!snapshotJson) return;
+    try {
+      await this.apiClient.createGitCheckpoint({
+        workspaceId: this.workspaceId,
+        branchId: this.branchId,
+        documentId: this.documentId,
+        snapshotJson,
+        message: message || t('history.manualLayer'),
+        forceKeyframe: true
+      });
+      await this.refreshTimeline();
+    } catch (err) {
+      if (!silent) this.overlays.showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  }
+
   async _handleRealtimeMessage(msg) {
-    const type = msg?.type || msg?.event;
-    if (type === 'cursor_update' || type === 'cursor.update') {
-      this.replayEngine.upsertCursor(msg.payload || msg);
+    const method = msg?.method || msg?.type || msg?.event;
+    const payload = msg?.params ?? msg?.payload ?? msg;
+    const rpcId = msg?.id;
+
+    if (method === 'cursor_update' || method === 'cursor.update') {
+      this.replayEngine.upsertCursor(payload);
       return;
     }
-    if (type === 'cursors_sync' || type === 'cursors.sync') {
-      this.replayEngine.syncCursors(msg.payload?.cursors ?? msg.cursors ?? []);
+    if (method === 'agent_cursor') {
+      this.replayEngine.animateLivePointer(payload);
       return;
     }
-    if (type === 'approval_requested' || type === 'approval.requested') {
+    if (method === 'canvas_cursors_sync' || method === 'cursors_sync' || method === 'cursors.sync') {
+      this.replayEngine.syncCursors(payload?.cursors ?? msg?.cursors ?? []);
+      return;
+    }
+    if (method === 'approval_requested' || method === 'approval.requested') {
       await this.refreshApprovals();
       return;
     }
-    if (type === 'snapshot_committed' || type === 'git.committed') {
+    if (method === 'snapshot_committed' || method === 'git.committed') {
       await this.refreshTimeline();
       return;
     }
-    await this.adapter.onRealtimeMessage(msg);
+
+    if (rpcId !== undefined && rpcId !== null) {
+      try {
+        const result = await this.adapter.onRealtimeMessage(msg, {
+          sendWs: (p) => this.realtime?.send(p)
+        });
+        if (result !== undefined) {
+          this.realtime?.send({ jsonrpc: '2.0', id: rpcId, result });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.realtime?.send({ jsonrpc: '2.0', id: rpcId, error: { code: -32000, message } });
+        this.settingsModal.appendTrace(`rpc.err:${method}`, { error: message });
+      }
+      return;
+    }
+
+    await this.adapter.onRealtimeMessage(msg, {
+      sendWs: (p) => this.realtime?.send(p)
+    });
   }
 
   // ── Public Facade Methods ──
+  setDocumentId(docId) {
+    if (!docId || docId === this.documentId) return;
+    this.documentId = docId;
+    void this.refreshDocumentCatalog();
+  }
+
+  dispatchAiPrompt(promptText) {
+    this.rightPanel.selectTab('assistant');
+    this.chatPanel.dispatchPrompt(promptText);
+  }
   selectTab(tabId) {
     this.rightPanel.selectTab(tabId);
   }
