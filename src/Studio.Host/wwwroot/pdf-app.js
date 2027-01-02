@@ -48,6 +48,37 @@ mountStudioShell({
     },
 
     renderTopbarExtras(ctx) {
+      const btnHandoff = el('button', {
+        id: 'btn-pdf-handoff-export',
+        type: 'button',
+        className: 'oas-btn oas-btn-soft',
+        'data-i18n': 'handoff.exportBtn',
+        'data-i18n-title': 'handoff.exportTitle',
+        text: t('handoff.exportBtn'),
+        title: t('handoff.exportTitle'),
+        on: {
+          click: async () => {
+            try {
+              const docId = ctx?.documentId || shellCtx?.documentId || initialDocId;
+              const data = await (ctx?.apiClient || shellCtx?.apiClient).exportHandoff('pdf', {
+                documentId: docId,
+                workspaceId: ctx?.workspaceId || workspaceId,
+                branchId: ctx?.branchId || initialBranchId
+              });
+              const artifact = data?.artifact ?? data;
+              const blob = new Blob([JSON.stringify(artifact, null, 2)], { type: 'application/json' });
+              const url = URL.createObjectURL(blob);
+              const a = el('a', { href: url, download: `${docId}.handoff.json` });
+              a.click();
+              URL.revokeObjectURL(url);
+              shellCtx?.showToast(t('handoff.exportSuccess', { name: docId }), 'success');
+              shellCtx?.appendTrace('pdf.handoff.export', { documentId: docId, schemaVersion: artifact?.schemaVersion });
+            } catch (err) {
+              shellCtx?.showToast(err instanceof Error ? err.message : t('handoff.exportFailed'), 'error');
+            }
+          }
+        }
+      });
       const btnRaw = el('button', {
         type: 'button',
         className: 'oas-btn',
@@ -59,7 +90,7 @@ mountStudioShell({
           }
         }
       });
-      return { right: [btnRaw] };
+      return { right: [btnHandoff, btnRaw] };
     },
 
     async mount(container, ctx) {

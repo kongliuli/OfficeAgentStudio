@@ -22,7 +22,10 @@ public sealed record ChatStreamEvent(
     List<ChatStepDto>? Steps = null,
     PendingApprovalPromptDto? PendingApproval = null,
     string? BeforeCommitId = null,
-    string? FinalCommitId = null)
+    string? FinalCommitId = null,
+    string? ErrorCode = null,
+    bool? Retryable = null,
+    bool? Degraded = null)
 {
     public static ChatStreamEvent Thinking(int round, string message) =>
         new(Type: "thinking", Round: round, Message: message);
@@ -107,6 +110,10 @@ public sealed record ChatStreamEvent(
             BeforeCommitId: response.BeforeCommitId,
             FinalCommitId: response.FinalCommitId);
 
-    public static ChatStreamEvent Error(string message) =>
-        new(Type: "error", Message: message);
+    public static ChatStreamEvent Error(
+        string message,
+        string? errorCode = null,
+        bool? retryable = null,
+        bool? degraded = null) =>
+        new(Type: "error", Message: message, ErrorCode: errorCode, Retryable: retryable, Degraded: degraded);
 }

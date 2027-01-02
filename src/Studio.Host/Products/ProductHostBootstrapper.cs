@@ -246,18 +246,22 @@ public static class ProductHostBootstrapper
         {
             case "excel":
                 app.MapExcelEndpoints();
+                app.MapExcelHandoffEndpoints();
                 break;
             case "word":
                 app.MapWordEndpoints();
                 app.MapWordDeepEndpoints();
+                app.MapWordHandoffEndpoints();
                 break;
             case "pdf":
                 app.MapPdfEndpoints();
                 app.MapPdfDeepEndpoints();
+                app.MapPdfHandoffEndpoints();
                 break;
             case "ppt":
                 app.MapPptEndpoints();
                 app.MapPptDeepEndpoints();
+                app.MapPptHandoffEndpoints();
                 break;
         }
 

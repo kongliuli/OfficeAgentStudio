@@ -21,7 +21,75 @@ public static class StudioCoreChatEndpoints
         ArgumentNullException.ThrowIfNull(app);
 
         app.MapPost("/api/chat", HandleChatAsync);
+        app.MapStudioCoreLlmDiagnosticsEndpoints();
         return app;
+    }
+
+    public static IEndpointRouteBuilder MapStudioCoreLlmDiagnosticsEndpoints(this IEndpointRouteBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        app.MapGet("/api/llm/status", HandleLlmStatusAsync);
+        app.MapPost("/api/llm/probe", HandleLlmProbeAsync);
+        app.MapPost("/api/llm/vision", HandleLlmVisionAsync);
+        return app;
+    }
+
+    public static async Task<IResult> HandleLlmStatusAsync(
+        HttpContext httpContext,
+        LlmDiagnosticsService diagnostics,
+        CancellationToken ct)
+    {
+        var shouldProbe = false;
+        if (httpContext.Request.Query.TryGetValue("probe", out var probeVal))
+        {
+            var raw = probeVal.ToString().Trim();
+            shouldProbe = raw.Equals("true", StringComparison.OrdinalIgnoreCase) || raw == "1";
+        }
+
+        var locale = httpContext.Request.Query["locale"].FirstOrDefault();
+        LlmProbeResult? probeResult = null;
+        if (shouldProbe)
+        {
+            probeResult = await diagnostics.ProbeAsync(new LlmProbeRequest(Locale: locale), ct);
+        }
+
+        return Results.Ok(diagnostics.GetStatus(probeResult));
+    }
+
+    public static async Task<IResult> HandleLlmProbeAsync(
+        LlmProbeRequest? req,
+        LlmDiagnosticsService diagnostics,
+        CancellationToken ct)
+    {
+        var probe = await diagnostics.ProbeAsync(req, ct);
+        var status = diagnostics.GetStatus(probe, req);
+        return Results.Ok(status);
+    }
+
+    public static async Task<IResult> HandleLlmVisionAsync(
+        VisionAnalysisRequest req,
+        OpenAiAgentService agentService,
+        CancellationToken ct)
+    {
+        try
+        {
+            var resp = await agentService.RunVisionAnalysisAsync(req, ct);
+            return Results.Ok(resp);
+        }
+        catch (LlmCallException ex)
+        {
+            return Results.BadRequest(ex.ToStructuredPayload());
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or HttpRequestException)
+        {
+            return Results.BadRequest(new
+            {
+                error = LlmSecretSanitizer.RedactSecrets(ex.Message),
+                errorCode = "vision_error",
+                degraded = true
+            });
+        }
     }
 
     public static bool IsSseRequested(HttpContext httpContext, ChatRequest req)
@@ -63,9 +131,13 @@ public static class StudioCoreChatEndpoints
                 var resp = await agentService.RunChatAsync(req, ct);
                 await Results.Ok(resp).ExecuteAsync(httpContext);
             }
+            catch (LlmCallException ex)
+            {
+                await Results.BadRequest(ex.ToStructuredPayload()).ExecuteAsync(httpContext);
+            }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or HttpRequestException)
             {
-                await Results.BadRequest(new { error = ex.Message }).ExecuteAsync(httpContext);
+                await Results.BadRequest(new { error = LlmSecretSanitizer.RedactSecrets(ex.Message) }).ExecuteAsync(httpContext);
             }
             return;
         }
@@ -101,11 +173,18 @@ public static class StudioCoreChatEndpoints
         {
             // Client disconnected or aborted SSE stream cleanly
         }
+        catch (LlmCallException ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                await WriteEventAsync(ChatStreamEvent.Error(ex.Message, ex.ErrorCode, ex.Retryable, ex.Degraded));
+            }
+        }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or HttpRequestException)
         {
             if (!ct.IsCancellationRequested)
             {
-                await WriteEventAsync(ChatStreamEvent.Error(ex.Message));
+                await WriteEventAsync(ChatStreamEvent.Error(LlmSecretSanitizer.RedactSecrets(ex.Message)));
             }
         }
     }

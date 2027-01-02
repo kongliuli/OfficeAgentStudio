@@ -292,7 +292,25 @@ const MESSAGES = {
     'settings.localNote': '配置仅保存在当前浏览器本地',
     'settings.presetFilled': '已填充「{name}」默认配置',
     'settings.save': '保存设置',
-    'settings.devSummary': '高级：系统活动记录（仅排查问题时使用）'
+    'settings.devSummary': '高级：系统活动记录（仅排查问题时使用）',
+    'settings.diagTitle': '模型诊断状态',
+    'settings.diagLoading': '正在检测服务端模型状态…',
+    'settings.diagReady': '已就绪',
+    'settings.diagDegraded': '降级模式',
+    'settings.diagUnconfigured': '未配置',
+    'settings.diagOffline': '诊断接口暂不可用',
+    'settings.diagChatLabel': '对话模型',
+    'settings.diagVisionLabel': '视觉模型',
+    'settings.probeBtn': '测试连通性',
+    'settings.probing': '正在探测连通性…',
+    'handoff.exportBtn': '协作导出',
+    'handoff.exportTitle': '导出标准跨产品 Handoff JSON 供其他应用导入',
+    'handoff.exportSuccess': '✓ 已导出标准协作 JSON（{file}）',
+    'handoff.exportFailed': '导出协作 JSON 失败：{error}',
+    'handoff.importBtn': '导入协作 JSON',
+    'handoff.importTitle': '导入来自其他产品的标准 Handoff JSON',
+    'handoff.importSuccess': '✓ 已导入来自 {source} 的结构化内容',
+    'handoff.importFailed': '导入协作 JSON 失败：{error}'
   },
 
   'en-US': {
@@ -582,7 +600,25 @@ const MESSAGES = {
     'settings.localNote': 'Saved locally in your browser only',
     'settings.presetFilled': 'Loaded "{name}" preset',
     'settings.save': 'Save Settings',
-    'settings.devSummary': 'Advanced: System Activity Log (Troubleshooting)'
+    'settings.devSummary': 'Advanced: System Activity Log (Troubleshooting)',
+    'settings.diagTitle': 'Model Diagnostics',
+    'settings.diagLoading': 'Checking server LLM status…',
+    'settings.diagReady': 'Ready',
+    'settings.diagDegraded': 'Degraded',
+    'settings.diagUnconfigured': 'Unconfigured',
+    'settings.diagOffline': 'Diagnostics unavailable',
+    'settings.diagChatLabel': 'Chat',
+    'settings.diagVisionLabel': 'Vision',
+    'settings.probeBtn': 'Test Connection',
+    'settings.probing': 'Probing endpoint…',
+    'handoff.exportBtn': 'Export Handoff',
+    'handoff.exportTitle': 'Export standard cross-product Handoff JSON for other apps',
+    'handoff.exportSuccess': '✓ Exported Handoff JSON ({file})',
+    'handoff.exportFailed': 'Failed to export Handoff JSON: {error}',
+    'handoff.importBtn': 'Import Handoff',
+    'handoff.importTitle': 'Import standard Handoff JSON from another product',
+    'handoff.importSuccess': '✓ Imported structured content from {source}',
+    'handoff.importFailed': 'Failed to import Handoff JSON: {error}'
   }
 };
 
