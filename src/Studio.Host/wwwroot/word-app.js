@@ -6,9 +6,11 @@ import { setLocale as setLegacyLocale, t as tLegacy } from './i18n.js?v=2.1.1';
 import {
   mountStudioShell,
   registerMessages,
+  loadModelConfig,
   getLocale,
   t,
-  el
+  el,
+  clear
 } from './web-core/index.js?v=2.1.1';
 
 registerMessages({
@@ -35,6 +37,34 @@ registerMessages({
     'word.pageSetup.includePageNum': '显示页码',
     'word.pageSetup.apply': '应用设置',
     'word.pageSetup.done': '页面设置已更新',
+    'word.toolbar.template': '模板套打',
+    'word.toolbar.templateTitle': '识别 {{field}} 占位符并执行单份填充或批量套打导出',
+    'word.template.title': '模板占位符填充与批量套打',
+    'word.template.sub': '自动识别文档中的 {{field}} 占位符，支持单份填充或批量生成 .zip / 合并 .docx',
+    'word.template.tabSingle': '单份填充',
+    'word.template.tabBatch': '批量套打',
+    'word.template.refresh': '重新识别',
+    'word.template.insertSample': '插入示例占位符',
+    'word.template.detected': '已识别 {fields} 个占位符字段（共 {total} 处）',
+    'word.template.empty': '当前文档未检测到 {{field}} 占位符。可点击「插入示例占位符」快速体验。',
+    'word.template.fieldCount': '{count} 处',
+    'word.template.applyDoc': '应用到当前文档',
+    'word.template.downloadDocx': '导出填充 .docx',
+    'word.template.batchHint': '每条记录为一个 JSON 对象（键名对应占位符字段），支持最多 200 条记录批量套打：',
+    'word.template.addRecord': '+ 追加示例记录',
+    'word.template.outputFormat': '导出格式',
+    'word.template.formatZip': 'ZIP 压缩包（每条记录独立 .docx）',
+    'word.template.formatMerged': '合并为单份 .docx（分页分隔）',
+    'word.template.filePattern': '文件命名模板（可选）',
+    'word.template.filePatternPh': '例如 {{client_name}}-合同',
+    'word.template.batchExport': '批量套打导出',
+    'word.template.applied': '已填充 {count} 处占位符并保存版本层',
+    'word.template.exported': '已导出填充后的文档',
+    'word.template.batchExported': '已完成 {count} 条记录批量套打导出',
+    'word.template.sampleInserted': '已插入示例模板占位符',
+    'word.template.invalidJson': '批量数据必须是有效的 JSON 对象数组（至少 1 条记录）',
+    'word.template.needValues': '请至少填写一个占位符字段值',
+    'word.template.failed': '模板填充失败',
     'word.updatedPointer': '文档内容已更新'
   },
   'en-US': {
@@ -60,6 +90,34 @@ registerMessages({
     'word.pageSetup.includePageNum': 'Include page number',
     'word.pageSetup.apply': 'Apply Setup',
     'word.pageSetup.done': 'Document page setup updated',
+    'word.toolbar.template': 'Template Fill',
+    'word.toolbar.templateTitle': 'Detect {{field}} placeholders for single fill or batch mail-merge export',
+    'word.template.title': 'Template Fill & Batch Mail-Merge',
+    'word.template.sub': 'Auto-detect {{field}} placeholders for single-record fill or batch .zip / merged .docx export',
+    'word.template.tabSingle': 'Single Fill',
+    'word.template.tabBatch': 'Batch Mail-Merge',
+    'word.template.refresh': 'Re-scan',
+    'word.template.insertSample': 'Insert Sample Placeholders',
+    'word.template.detected': 'Detected {fields} placeholder field(s) ({total} occurrence(s))',
+    'word.template.empty': 'No {{field}} placeholders found. Click "Insert Sample Placeholders" to try it out.',
+    'word.template.fieldCount': '{count}x',
+    'word.template.applyDoc': 'Apply to Document',
+    'word.template.downloadDocx': 'Export Filled .docx',
+    'word.template.batchHint': 'Provide a JSON array of record objects (keys match placeholder names, up to 200 records):',
+    'word.template.addRecord': '+ Add Sample Row',
+    'word.template.outputFormat': 'Output Format',
+    'word.template.formatZip': 'ZIP Archive (one .docx per record)',
+    'word.template.formatMerged': 'Merged .docx (page-break separated)',
+    'word.template.filePattern': 'Filename Pattern (optional)',
+    'word.template.filePatternPh': 'e.g. {{client_name}}-contract',
+    'word.template.batchExport': 'Batch Mail-Merge Export',
+    'word.template.applied': 'Filled {count} placeholder(s) and saved version layer',
+    'word.template.exported': 'Exported filled document',
+    'word.template.batchExported': 'Exported batch mail-merge for {count} record(s)',
+    'word.template.sampleInserted': 'Inserted sample template placeholders',
+    'word.template.invalidJson': 'Batch data must be a valid non-empty JSON array of objects',
+    'word.template.needValues': 'Please enter at least one placeholder value',
+    'word.template.failed': 'Template fill failed',
     'word.updatedPointer': 'Document updated'
   }
 });
@@ -93,6 +151,20 @@ let psFooterInput = null;
 let psSizeSelect = null;
 let psOrientSelect = null;
 let psPageNumCheck = null;
+
+let templateModal = null;
+let tplTabSingleBtn = null;
+let tplTabBatchBtn = null;
+let tplPanelSingle = null;
+let tplPanelBatch = null;
+let tplDetectedSummary = null;
+let tplFieldsHost = null;
+let tplStatusSingle = null;
+let tplBatchJson = null;
+let tplBatchFormat = null;
+let tplBatchPattern = null;
+let tplStatusBatch = null;
+let detectedPlaceholders = [];
 
 function updateOutlineToggleUi() {
   if (!stageSplitEl) return;
@@ -280,6 +352,348 @@ function buildWordModals() {
 
   document.body.appendChild(proposeModal);
   document.body.appendChild(pageSetupModal);
+
+  const closeTemplate = () => { templateModal.hidden = true; };
+  const setTemplateTab = (tab) => {
+    const isBatch = tab === 'batch';
+    tplTabSingleBtn.classList.toggle('active', !isBatch);
+    tplTabSingleBtn.setAttribute('aria-selected', !isBatch ? 'true' : 'false');
+    tplTabBatchBtn.classList.toggle('active', isBatch);
+    tplTabBatchBtn.setAttribute('aria-selected', isBatch ? 'true' : 'false');
+    tplPanelSingle.hidden = isBatch;
+    tplPanelBatch.hidden = !isBatch;
+  };
+
+  tplTabSingleBtn = el('button', {
+    type: 'button',
+    className: 'tpl-tab-btn active',
+    role: 'tab',
+    'aria-selected': 'true',
+    'data-i18n': 'word.template.tabSingle',
+    text: t('word.template.tabSingle'),
+    on: { click: () => setTemplateTab('single') }
+  });
+  tplTabBatchBtn = el('button', {
+    type: 'button',
+    className: 'tpl-tab-btn',
+    role: 'tab',
+    'aria-selected': 'false',
+    'data-i18n': 'word.template.tabBatch',
+    text: t('word.template.tabBatch'),
+    on: { click: () => setTemplateTab('batch') }
+  });
+  tplDetectedSummary = el('div', { className: 'tpl-summary-bar' });
+  tplFieldsHost = el('div', { className: 'tpl-fields-host' });
+  tplStatusSingle = el('span', { className: 'cfg-status' });
+  tplBatchJson = el('textarea', { className: 'oas-field-input tpl-json-input', rows: 7 });
+  tplBatchFormat = el('select', { className: 'oas-field-input' },
+    el('option', { value: 'zip', 'data-i18n': 'word.template.formatZip', text: t('word.template.formatZip') }),
+    el('option', { value: 'merged_docx', 'data-i18n': 'word.template.formatMerged', text: t('word.template.formatMerged') })
+  );
+  tplBatchPattern = el('input', {
+    type: 'text',
+    className: 'oas-field-input',
+    'data-i18n-placeholder': 'word.template.filePatternPh',
+    placeholder: t('word.template.filePatternPh')
+  });
+  tplStatusBatch = el('span', { className: 'cfg-status' });
+
+  const buildSampleRecord = (keys, idx) => {
+    const rec = {};
+    (keys.length > 0 ? keys : ['client_name', 'contract_date', 'amount']).forEach((k) => {
+      if (/date|日期/i.test(k)) rec[k] = `2026-0${Math.min(idx, 9)}-15`;
+      else if (/amount|price|金额|total/i.test(k)) rec[k] = `${(idx * 12500).toLocaleString('en-US')}`;
+      else rec[k] = `${k}_${idx}`;
+    });
+    return rec;
+  };
+
+  const renderPlaceholderForm = (result) => {
+    detectedPlaceholders = result?.placeholders ?? [];
+    const total = result?.totalOccurrences ?? 0;
+    tplDetectedSummary.textContent = detectedPlaceholders.length > 0
+      ? t('word.template.detected', { fields: detectedPlaceholders.length, total })
+      : t('word.template.empty');
+    clear(tplFieldsHost);
+    if (detectedPlaceholders.length === 0) {
+      tplFieldsHost.appendChild(el('div', { className: 'word-muted', text: t('word.template.empty') }));
+    } else {
+      for (const ph of detectedPlaceholders) {
+        tplFieldsHost.appendChild(
+          el('label', { className: 'tpl-field-row' },
+            el('div', { className: 'tpl-field-meta' },
+              el('span', { className: 'tpl-field-key', text: `{{${ph.key}}}` }),
+              el('span', { className: 'tpl-field-count', text: t('word.template.fieldCount', { count: ph.count }) })
+            ),
+            el('input', { type: 'text', className: 'oas-field-input', dataset: { tplKey: ph.key }, placeholder: ph.key })
+          )
+        );
+      }
+    }
+    const keys = detectedPlaceholders.map((p) => p.key);
+    tplBatchJson.value = JSON.stringify([buildSampleRecord(keys, 1), buildSampleRecord(keys, 2)], null, 2);
+  };
+
+  const scanPlaceholders = async () => {
+    tplStatusSingle.textContent = '';
+    tplStatusBatch.textContent = '';
+    const docId = shellCtx?.documentId || initialDocId;
+    const res = await fetch(`/api/word/template/placeholders?documentId=${encodeURIComponent(docId)}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      shellCtx?.showToast(err.error || t('word.template.failed'), 'error');
+      return;
+    }
+    renderPlaceholderForm(await res.json());
+  };
+
+  const collectSingleValues = () => {
+    const values = {};
+    tplFieldsHost.querySelectorAll('input[data-tpl-key]').forEach((input) => {
+      const key = input.dataset.tplKey;
+      if (key && input.value !== '') values[key] = input.value;
+    });
+    return values;
+  };
+
+  const triggerBlobDownload = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const a = el('a', { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const submitSingleFill = async (applyToDocument, download) => {
+    const values = collectSingleValues();
+    if (Object.keys(values).length === 0) {
+      tplStatusSingle.textContent = t('word.template.needValues');
+      return;
+    }
+    const docId = shellCtx?.documentId || initialDocId;
+    const res = await fetch('/api/word/template/fill', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: shellCtx?.workspaceId || workspaceId,
+        branchId: shellCtx?.branchId || initialBranchId,
+        documentId: docId,
+        values,
+        applyToDocument,
+        download,
+        author: 'human:studio'
+      })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      shellCtx?.showToast(err.error || t('word.template.failed'), 'error');
+      return;
+    }
+    if (download) {
+      triggerBlobDownload(await res.blob(), `${docId}-filled.docx`);
+      const msg = t('word.template.exported');
+      tplStatusSingle.textContent = msg;
+      shellCtx?.showToast(msg, 'success');
+      return;
+    }
+    const payload = await res.json();
+    if (payload.track?.projection) wordViewer?.render(payload.track.projection);
+    else await wordViewer?.load();
+    await shellCtx?.refreshTimeline();
+    await scanPlaceholders();
+    const msg = t('word.template.applied', { count: payload.result?.replacedCount ?? 0 });
+    tplStatusSingle.textContent = msg;
+    shellCtx?.showToast(msg, 'success');
+  };
+
+  tplPanelSingle = el('div', { className: 'tpl-panel active' },
+    tplFieldsHost,
+    el('div', { className: 'oas-modal-footer' },
+      tplStatusSingle,
+      el('div', { className: 'oas-modal-footer-btns' },
+        el('button', {
+          type: 'button',
+          className: 'oas-btn oas-btn-soft',
+          'data-i18n': 'word.template.downloadDocx',
+          text: t('word.template.downloadDocx'),
+          on: { click: () => void submitSingleFill(false, true) }
+        }),
+        el('button', {
+          type: 'button',
+          className: 'oas-btn oas-btn-primary',
+          'data-i18n': 'word.template.applyDoc',
+          text: t('word.template.applyDoc'),
+          on: { click: () => void submitSingleFill(true, false) }
+        })
+      )
+    )
+  );
+
+  tplPanelBatch = el('div', { className: 'tpl-panel active', hidden: true },
+    el('div', { className: 'oas-form-stack' },
+      el('div', { className: 'tpl-batch-head' },
+        el('span', { className: 'oas-field-label', 'data-i18n': 'word.template.batchHint', text: t('word.template.batchHint') }),
+        el('button', {
+          type: 'button',
+          className: 'oas-btn oas-btn-soft',
+          'data-i18n': 'word.template.addRecord',
+          text: t('word.template.addRecord'),
+          on: {
+            click: () => {
+              let arr = [];
+              try {
+                const parsed = JSON.parse(tplBatchJson.value || '[]');
+                if (Array.isArray(parsed)) arr = parsed;
+              } catch { arr = []; }
+              arr.push(buildSampleRecord(detectedPlaceholders.map((p) => p.key), arr.length + 1));
+              tplBatchJson.value = JSON.stringify(arr, null, 2);
+            }
+          }
+        })
+      ),
+      tplBatchJson,
+      el('div', { className: 'ps-row' },
+        el('label', { className: 'oas-field-group ps-flex-1' },
+          el('span', { className: 'oas-field-label', 'data-i18n': 'word.template.outputFormat', text: t('word.template.outputFormat') }),
+          tplBatchFormat
+        ),
+        el('label', { className: 'oas-field-group ps-flex-1' },
+          el('span', { className: 'oas-field-label', 'data-i18n': 'word.template.filePattern', text: t('word.template.filePattern') }),
+          tplBatchPattern
+        )
+      )
+    ),
+    el('div', { className: 'oas-modal-footer' },
+      tplStatusBatch,
+      el('div', { className: 'oas-modal-footer-btns' },
+        el('button', {
+          type: 'button',
+          className: 'oas-btn oas-btn-primary',
+          'data-i18n': 'word.template.batchExport',
+          text: t('word.template.batchExport'),
+          on: {
+            click: async () => {
+              let records = null;
+              try {
+                const parsed = JSON.parse(tplBatchJson.value || '[]');
+                if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((r) => r && typeof r === 'object' && !Array.isArray(r))) {
+                  records = parsed;
+                }
+              } catch { records = null; }
+              if (!records) {
+                tplStatusBatch.textContent = t('word.template.invalidJson');
+                shellCtx?.showToast(t('word.template.invalidJson'), 'error');
+                return;
+              }
+              const docId = shellCtx?.documentId || initialDocId;
+              const outputFormat = tplBatchFormat.value || 'zip';
+              const res = await fetch('/api/word/template/mail-merge', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  documentId: docId,
+                  records,
+                  outputFormat,
+                  fileNamePattern: tplBatchPattern.value.trim() || null
+                })
+              });
+              if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                shellCtx?.showToast(err.error || t('word.template.failed'), 'error');
+                return;
+              }
+              const ext = outputFormat === 'merged_docx' ? 'merged.docx' : 'mailmerge.zip';
+              triggerBlobDownload(await res.blob(), `${docId}-${ext}`);
+              const msg = t('word.template.batchExported', { count: records.length });
+              tplStatusBatch.textContent = msg;
+              shellCtx?.showToast(msg, 'success');
+            }
+          }
+        })
+      )
+    )
+  );
+
+  templateModal = el('div', {
+    id: 'template-fill-modal',
+    className: 'oas-modal-backdrop',
+    role: 'dialog',
+    'aria-modal': 'true',
+    hidden: true,
+    on: { click: (ev) => { if (ev.target === templateModal) closeTemplate(); } }
+  },
+    el('div', { className: 'oas-modal-card tpl-modal-card' },
+      el('div', { className: 'oas-modal-header' },
+        el('div', {},
+          el('h2', { className: 'oas-modal-title', 'data-i18n': 'word.template.title', text: t('word.template.title') }),
+          el('p', { className: 'oas-modal-sub', 'data-i18n': 'word.template.sub', text: t('word.template.sub') })
+        ),
+        el('button', {
+          type: 'button',
+          className: 'oas-btn oas-btn-icon',
+          'data-i18n-title': 'common.close',
+          title: t('common.close'),
+          text: '✕',
+          on: { click: closeTemplate }
+        })
+      ),
+      el('div', { className: 'tpl-toolbar' },
+        el('div', { className: 'tpl-tabs', role: 'tablist' }, tplTabSingleBtn, tplTabBatchBtn),
+        el('div', { className: 'tpl-toolbar-actions' },
+          el('button', {
+            type: 'button',
+            className: 'oas-btn oas-btn-soft',
+            'data-i18n': 'word.template.insertSample',
+            text: t('word.template.insertSample'),
+            on: {
+              click: async () => {
+                const res = await fetch('/api/word/insert-structure', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    workspaceId: shellCtx?.workspaceId || workspaceId,
+                    branchId: shellCtx?.branchId || initialBranchId,
+                    documentId: shellCtx?.documentId || initialDocId,
+                    kind: 'paragraph',
+                    text: 'Client: {{client_name}} | Date: {{contract_date}} | Total Amount: {{amount}}',
+                    author: 'human:studio',
+                    commitMessage: 'Insert sample template placeholders'
+                  })
+                });
+                const payload = await res.json();
+                if (!res.ok) {
+                  shellCtx?.showToast(payload.error || t('word.template.failed'), 'error');
+                  return;
+                }
+                if (payload.track?.projection) wordViewer?.render(payload.track.projection);
+                else await wordViewer?.load();
+                await shellCtx?.refreshTimeline();
+                await scanPlaceholders();
+                shellCtx?.showToast(t('word.template.sampleInserted'), 'success');
+              }
+            }
+          }),
+          el('button', {
+            type: 'button',
+            className: 'oas-btn oas-btn-soft',
+            'data-i18n': 'word.template.refresh',
+            text: t('word.template.refresh'),
+            on: { click: () => void scanPlaceholders() }
+          })
+        )
+      ),
+      tplDetectedSummary,
+      tplPanelSingle,
+      tplPanelBatch
+    )
+  );
+  templateModal.openTemplateFill = async () => {
+    setTemplateTab('single');
+    templateModal.hidden = false;
+    await scanPlaceholders();
+  };
+  document.body.appendChild(templateModal);
 }
 
 function openProposeEditModal(block) {
@@ -352,10 +766,21 @@ mountStudioShell({
         on: { click: () => wordViewer?.openMarkdownPreview() }
       });
 
+      const btnTemplate = el('button', {
+        id: 'btn-word-template',
+        type: 'button',
+        className: 'oas-btn oas-btn-soft',
+        'data-i18n': 'word.toolbar.template',
+        'data-i18n-title': 'word.toolbar.templateTitle',
+        text: t('word.toolbar.template'),
+        title: t('word.toolbar.templateTitle'),
+        on: { click: () => void templateModal?.openTemplateFill?.() }
+      });
+
       return {
         left: [btnToggleOutline],
         center: [modeGroup],
-        right: [btnMarkdown]
+        right: [btnTemplate, btnMarkdown]
       };
     },
 
@@ -430,6 +855,7 @@ mountStudioShell({
           pendingMediaAnchorBlockId = blockId;
           wordMediaInput?.click();
         },
+        getModelConfig: () => loadModelConfig(),
         onToast: (msg, isErr) => ctx.showToast(msg, isErr ? 'error' : 'success')
       });
 
@@ -443,6 +869,7 @@ mountStudioShell({
     unmount() {
       proposeModal?.remove();
       pageSetupModal?.remove();
+      templateModal?.remove();
     },
 
     async loadDocument(docId, branchId) {

@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
@@ -326,6 +328,48 @@ public sealed class WordDeepEngine
                 action,
                 $"Exported {md.BlockCount} blocks ({md.WordCount} words) to Markdown.",
                 Markdown: md.Markdown);
+        }
+
+        if (action == "reorder_section")
+        {
+            var reorder = ReorderOutlineSection(docxPath, new WordReorderOutlineRequest(
+                SourceHeadingBlockId: request.SourceHeadingBlockId ?? string.Empty,
+                TargetHeadingBlockId: request.TargetHeadingBlockId ?? string.Empty,
+                Position: string.IsNullOrWhiteSpace(request.Position) ? "before" : request.Position!,
+                Author: string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author));
+            return new WordManageSectionsResult(action, reorder.Summary, Reorder: reorder);
+        }
+
+        if (action == "apply_comment_edit")
+        {
+            var applied = ApplyCommentAction(
+                docxPath,
+                new OpenXmlWordEngine(),
+                new WordApplyCommentRequest(
+                    CommentId: request.CommentId ?? string.Empty,
+                    Mode: string.IsNullOrWhiteSpace(request.CommentActionMode) ? "adopt" : request.CommentActionMode!,
+                    ReplacementText: request.ReplacementText,
+                    ResolveComment: request.ResolveComment ?? false,
+                    Author: string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author));
+            return new WordManageSectionsResult(action, applied.Summary, CommentApply: applied);
+        }
+
+        if (action == "inspect_placeholders")
+        {
+            var ph = InspectTemplatePlaceholders(docxPath, Path.GetFileNameWithoutExtension(docxPath));
+            return new WordManageSectionsResult(
+                action,
+                $"Found {ph.Placeholders.Count} unique template placeholder(s) ({ph.TotalOccurrences} occurrence(s)).",
+                Placeholders: ph);
+        }
+
+        if (action == "fill_template")
+        {
+            var fill = FillTemplate(
+                docxPath,
+                Path.GetFileNameWithoutExtension(docxPath),
+                request.TemplateValues ?? new Dictionary<string, string>());
+            return new WordManageSectionsResult(action, fill.Summary, TemplateFill: fill);
         }
 
         using var doc = WordprocessingDocument.Open(docxPath, isEditable: true);
@@ -1610,5 +1654,794 @@ public sealed class WordDeepEngine
         {
             container.AppendChild(child);
         }
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════
+    // v3.0 WordAgent Deepening:
+    //   1. Outline Section Reordering
+    //   2. Per-Comment AI Adopt / Rewrite (Tracked Changes + Deterministic Fallback)
+    //   3. Template Placeholder Detection, Single Fill & Batch Mail-Merge Export
+    // ═════════════════════════════════════════════════════════════════════════
+
+    private static readonly Regex PlaceholderRegex = new(
+        @"\{\{\s*([A-Za-z0-9_\-\.\u4e00-\u9fa5]+)\s*\}\}",
+        RegexOptions.Compiled);
+
+    private static readonly Regex[] TargetedSubstitutionPatterns =
+    [
+        new(@"(?:把|将)\s*[「“""'](.+?)[」”""']\s*(?:改为|改成|替换为|修改为|更新为|换成)\s*[「“""'](.+?)[」”""']", RegexOptions.Compiled | RegexOptions.IgnoreCase),
+        new(@"(?:replace|change)\s+[""'“「](.+?)[""'”」]\s+(?:with|to)\s+[""'“「](.+?)[""'”」]", RegexOptions.Compiled | RegexOptions.IgnoreCase)
+    ];
+
+    private static readonly Regex[] ExplicitReplacementPatterns =
+    [
+        new(@"(?:改为|改成|替换为|修改为|更新为|换成|建议改为|请改为)\s*[「“""'](.+?)[」”""']", RegexOptions.Compiled | RegexOptions.IgnoreCase),
+        new(@"(?:改为|改成|替换为|修改为|更新为|换成)\s*[:：]?\s*([^\r\n。；;]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase),
+        new(@"(?:replace\s+with|change\s+to|update\s+to|rewrite\s+as|use)\s*[""'“「](.+?)[""'”」]", RegexOptions.Compiled | RegexOptions.IgnoreCase),
+        new(@"(?:replace\s+with|change\s+to|update\s+to|rewrite\s+as)\s*[:：]?\s*([^\r\n.;]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase),
+        new(@"(?:->|=>|→)\s*[""'“「]?(.+?)[""'”」]?$", RegexOptions.Compiled | RegexOptions.Multiline)
+    ];
+
+    private static readonly Regex DeleteDirectiveRegex = new(
+        @"(?:删除|删掉|去掉|移除|delete\s+this|remove\s+this|remove\s+phrase|drop\s+this)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    internal sealed record CommentAnchorContext(
+        string CommentId,
+        string BlockId,
+        string CommentText,
+        string OriginalCommentLine,
+        string AnchoredText,
+        string BlockPlainText);
+
+    public WordReorderOutlineResult ReorderOutlineSection(string docxPath, WordReorderOutlineRequest request)
+    {
+        OpenXmlWordEngine.EnsureFileExists(docxPath);
+        var sourceId = (request.SourceHeadingBlockId ?? string.Empty).Trim();
+        var targetId = (request.TargetHeadingBlockId ?? string.Empty).Trim();
+        var position = string.Equals(request.Position, "after", StringComparison.OrdinalIgnoreCase) ? "after" : "before";
+
+        if (string.IsNullOrEmpty(sourceId) || string.IsNullOrEmpty(targetId))
+        {
+            throw new ArgumentException("Both sourceHeadingBlockId and targetHeadingBlockId are required.");
+        }
+        if (string.Equals(sourceId, targetId, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Source and target heading cannot be the same.");
+        }
+
+        using var doc = WordprocessingDocument.Open(docxPath, isEditable: true);
+        var body = OpenXmlWordEngine.GetRequiredBody(doc);
+
+        var bodyChildren = body.ChildElements.Where(el => el is not SectionProperties).ToList();
+        var pIndex = 0;
+        var headingEntries = new List<(int ChildIndex, string BlockId, int Level, string Text)>();
+        for (var i = 0; i < bodyChildren.Count; i++)
+        {
+            if (bodyChildren[i] is Paragraph p)
+            {
+                pIndex++;
+                var blockId = $"p_{pIndex:D3}";
+                var level = OpenXmlWordEngine.DetectHeadingLevel(p);
+                if (level.HasValue)
+                {
+                    var text = string.Concat(p.Descendants<Text>().Select(t => t.Text)).Trim();
+                    headingEntries.Add((i, blockId, level.Value, text));
+                }
+            }
+        }
+
+        var sourceHeading = headingEntries.FirstOrDefault(h => string.Equals(h.BlockId, sourceId, StringComparison.Ordinal));
+        if (sourceHeading.BlockId is null)
+        {
+            throw new KeyNotFoundException($"Source heading '{sourceId}' was not found in document outline.");
+        }
+
+        var targetHeading = headingEntries.FirstOrDefault(h => string.Equals(h.BlockId, targetId, StringComparison.Ordinal));
+        if (targetHeading.BlockId is null)
+        {
+            throw new KeyNotFoundException($"Target heading '{targetId}' was not found in document outline.");
+        }
+
+        var sourceStart = sourceHeading.ChildIndex;
+        var sourceEnd = FindSectionEndIndex(bodyChildren, sourceStart, sourceHeading.Level);
+
+        if (targetHeading.ChildIndex >= sourceStart && targetHeading.ChildIndex <= sourceEnd)
+        {
+            throw new InvalidOperationException("Cannot move a section into its own subordinate heading.");
+        }
+
+        var targetStart = targetHeading.ChildIndex;
+        var targetEnd = FindSectionEndIndex(bodyChildren, targetStart, targetHeading.Level);
+
+        var movingElements = bodyChildren.GetRange(sourceStart, sourceEnd - sourceStart + 1);
+        var targetAnchor = position == "before"
+            ? bodyChildren[targetStart]
+            : bodyChildren[targetEnd];
+
+        foreach (var el in movingElements)
+        {
+            el.Remove();
+        }
+
+        if (position == "before")
+        {
+            foreach (var el in movingElements)
+            {
+                body.InsertBefore(el, targetAnchor);
+            }
+        }
+        else
+        {
+            var cursor = targetAnchor;
+            foreach (var el in movingElements)
+            {
+                body.InsertAfter(el, cursor);
+                cursor = el;
+            }
+        }
+
+        doc.MainDocumentPart!.Document!.Save();
+        var summary = $"Moved section '{sourceHeading.Text}' ({movingElements.Count} block(s)) {position} '{targetHeading.Text}'.";
+        return new WordReorderOutlineResult(
+            sourceId,
+            targetId,
+            position,
+            movingElements.Count,
+            sourceHeading.Text,
+            targetHeading.Text,
+            summary);
+    }
+
+    private static int FindSectionEndIndex(List<OpenXmlElement> bodyChildren, int startIndex, int headingLevel)
+    {
+        var end = startIndex;
+        for (var i = startIndex + 1; i < bodyChildren.Count; i++)
+        {
+            if (bodyChildren[i] is Paragraph p)
+            {
+                var lvl = OpenXmlWordEngine.DetectHeadingLevel(p);
+                if (lvl.HasValue && lvl.Value <= headingLevel)
+                {
+                    break;
+                }
+            }
+            end = i;
+        }
+        return end;
+    }
+
+    internal CommentAnchorContext ExtractCommentContext(string docxPath, string commentId)
+    {
+        OpenXmlWordEngine.EnsureFileExists(docxPath);
+        var cid = (commentId ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(cid))
+        {
+            throw new ArgumentException("commentId is required.", nameof(commentId));
+        }
+
+        using var doc = WordprocessingDocument.Open(docxPath, isEditable: false);
+        var mainPart = doc.MainDocumentPart ?? throw new InvalidDataException("Invalid DOCX: missing MainDocumentPart.");
+        var body = OpenXmlWordEngine.GetRequiredBody(doc);
+
+        var comment = mainPart.WordprocessingCommentsPart?.Comments?.Elements<Comment>()
+            .FirstOrDefault(c => string.Equals(c.Id?.Value, cid, StringComparison.Ordinal))
+            ?? throw new KeyNotFoundException($"Comment '{cid}' not found.");
+
+        var commentParagraphs = comment.Elements<Paragraph>()
+            .Select(p => string.Concat(p.Descendants<Text>().Select(t => t.Text)).Trim())
+            .Where(t => t.Length > 0)
+            .ToList();
+        var fullCommentText = string.Join("\n", commentParagraphs);
+        var originalLine = commentParagraphs.FirstOrDefault() ?? string.Empty;
+
+        string? matchedBlockId = null;
+        Paragraph? matchedParagraph = null;
+        foreach (var (p, blockId) in OpenXmlWordEngine.MapParagraphToBlockId(body))
+        {
+            if (p.Descendants<CommentRangeStart>().Any(s => string.Equals(s.Id?.Value, cid, StringComparison.Ordinal)))
+            {
+                matchedParagraph = p;
+                matchedBlockId = blockId;
+                break;
+            }
+        }
+
+        if (matchedParagraph is null || string.IsNullOrEmpty(matchedBlockId))
+        {
+            throw new KeyNotFoundException($"Anchored block for comment '{cid}' was not found in document body.");
+        }
+
+        OpenXmlWordEngine.CollectDirectTextRuns(matchedParagraph, out var directPlainText);
+        var anchoredText = ExtractCommentRangeText(matchedParagraph, cid);
+        if (string.IsNullOrWhiteSpace(anchoredText))
+        {
+            anchoredText = directPlainText;
+        }
+
+        return new CommentAnchorContext(
+            cid,
+            matchedBlockId,
+            fullCommentText,
+            originalLine,
+            anchoredText,
+            directPlainText);
+    }
+
+    public WordApplyCommentResult ApplyCommentAction(
+        string docxPath,
+        OpenXmlWordEngine wordEngine,
+        WordApplyCommentRequest request,
+        string? llmSuggestedText = null,
+        string source = "deterministic")
+    {
+        var mode = string.Equals(request.Mode, "rewrite", StringComparison.OrdinalIgnoreCase) ? "rewrite" : "adopt";
+        var author = string.IsNullOrWhiteSpace(request.Author) ? "agent:word-ai" : request.Author.Trim();
+        var ctx = ExtractCommentContext(docxPath, request.CommentId);
+
+        var findText = ctx.AnchoredText;
+        string replaceText;
+        var effectiveSource = source;
+
+        if (!string.IsNullOrWhiteSpace(request.ReplacementText))
+        {
+            replaceText = request.ReplacementText.Trim();
+            effectiveSource = "explicit";
+        }
+        else if (!string.IsNullOrWhiteSpace(llmSuggestedText))
+        {
+            replaceText = llmSuggestedText.Trim();
+            effectiveSource = string.IsNullOrWhiteSpace(source) ? "llm" : source;
+        }
+        else
+        {
+            replaceText = ComputeDeterministicCommentReplacement(ctx, mode, out var shouldAppend);
+            if (shouldAppend)
+            {
+                findText = string.Empty;
+            }
+        }
+
+        // Ensure findText exists in direct runs of the paragraph; otherwise gracefully append
+        if (!string.IsNullOrEmpty(findText) &&
+            !ctx.BlockPlainText.Contains(findText, StringComparison.Ordinal))
+        {
+            findText = string.Empty;
+        }
+
+        if (string.IsNullOrEmpty(findText) && string.IsNullOrEmpty(replaceText))
+        {
+            replaceText = ctx.OriginalCommentLine;
+        }
+
+        var editResult = wordEngine.ProposeEdit(
+            docxPath,
+            new WordProposeEditRequest(
+                BlockId: ctx.BlockId,
+                FindText: findText,
+                ReplaceText: replaceText,
+                Author: author));
+
+        var resolved = false;
+        if (request.ResolveComment)
+        {
+            ManageSections(docxPath, new WordManageSectionsRequest(
+                Action: "delete_comment",
+                CommentId: ctx.CommentId,
+                Author: author));
+            resolved = true;
+        }
+        else
+        {
+            var modeLabel = mode == "rewrite" ? "AI 改写" : "AI 采纳";
+            var preview = replaceText.Length == 0
+                ? "(删除锚定文本)"
+                : (replaceText.Length <= 80 ? replaceText : replaceText[..80] + "…");
+            ManageSections(docxPath, new WordManageSectionsRequest(
+                Action: "reply_comment",
+                CommentId: ctx.CommentId,
+                ReplyText: $"{modeLabel}（{effectiveSource}）已生成修订：{preview}",
+                Author: author));
+        }
+
+        var summary = $"Applied comment #{ctx.CommentId} ({mode}/{effectiveSource}) on {ctx.BlockId}.";
+        return new WordApplyCommentResult(
+            CommentId: ctx.CommentId,
+            BlockId: ctx.BlockId,
+            Mode: mode,
+            Source: effectiveSource,
+            OriginalText: findText,
+            AppliedText: replaceText,
+            DeletedRevisionId: editResult.DeletedRevisionId,
+            InsertedRevisionId: editResult.InsertedRevisionId,
+            CommentResolved: resolved,
+            Summary: summary);
+    }
+
+    private static string ExtractCommentRangeText(Paragraph paragraph, string commentId)
+    {
+        var sb = new StringBuilder();
+        var inside = false;
+        foreach (var child in paragraph.ChildElements)
+        {
+            if (child is CommentRangeStart start && string.Equals(start.Id?.Value, commentId, StringComparison.Ordinal))
+            {
+                inside = true;
+                continue;
+            }
+            if (child is CommentRangeEnd end && string.Equals(end.Id?.Value, commentId, StringComparison.Ordinal))
+            {
+                break;
+            }
+            if (inside && child is Run run)
+            {
+                sb.Append(string.Concat(run.Elements<Text>().Select(t => t.Text)));
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string ComputeDeterministicCommentReplacement(
+        CommentAnchorContext ctx,
+        string mode,
+        out bool shouldAppend)
+    {
+        shouldAppend = false;
+        var directive = ctx.OriginalCommentLine.Trim();
+
+        foreach (var pattern in TargetedSubstitutionPatterns)
+        {
+            var match = pattern.Match(directive);
+            if (match.Success && match.Groups.Count > 2)
+            {
+                var fromText = match.Groups[1].Value.Trim();
+                var toText = match.Groups[2].Value.Trim();
+                if (fromText.Length > 0 && !string.IsNullOrEmpty(ctx.AnchoredText)
+                    && ctx.AnchoredText.Contains(fromText, StringComparison.Ordinal))
+                {
+                    return ctx.AnchoredText.Replace(fromText, toText, StringComparison.Ordinal);
+                }
+            }
+        }
+
+        foreach (var pattern in ExplicitReplacementPatterns)
+        {
+            var match = pattern.Match(directive);
+            if (match.Success && match.Groups.Count > 1)
+            {
+                var candidate = match.Groups[1].Value.Trim().Trim('「', '」', '“', '”', '"', '\'');
+                if (candidate.Length > 0)
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        if (DeleteDirectiveRegex.IsMatch(directive) && !string.IsNullOrEmpty(ctx.AnchoredText))
+        {
+            return string.Empty;
+        }
+
+        if (mode == "rewrite")
+        {
+            var baseText = string.IsNullOrWhiteSpace(ctx.AnchoredText) ? ctx.BlockPlainText : ctx.AnchoredText;
+            var normalized = Regex.Replace(baseText, @"\s+", " ").Trim();
+            if (string.IsNullOrEmpty(directive))
+            {
+                return normalized;
+            }
+            return string.IsNullOrEmpty(normalized)
+                ? directive
+                : $"{normalized}（{directive}）";
+        }
+
+        // Default adopt: if comment looks like a concise replacement value and anchor is a short span, replace directly;
+        // otherwise append as a clean revision.
+        if (!string.IsNullOrEmpty(ctx.AnchoredText) &&
+            ctx.AnchoredText.Length < ctx.BlockPlainText.Length &&
+            directive.Length > 0 &&
+            directive.Length <= 80 &&
+            !directive.Contains('？') &&
+            !directive.Contains('?'))
+        {
+            return directive;
+        }
+
+        if (!string.IsNullOrEmpty(ctx.AnchoredText))
+        {
+            return $"{ctx.AnchoredText}（{directive}）";
+        }
+
+        shouldAppend = true;
+        return $" {directive}";
+    }
+
+    public WordTemplatePlaceholdersResult InspectTemplatePlaceholders(string docxPath, string documentId)
+    {
+        OpenXmlWordEngine.EnsureFileExists(docxPath);
+        using var doc = WordprocessingDocument.Open(docxPath, isEditable: false);
+        var mainPart = doc.MainDocumentPart ?? throw new InvalidDataException("Invalid DOCX: missing MainDocumentPart.");
+        var body = OpenXmlWordEngine.GetRequiredBody(doc);
+
+        var stats = new Dictionary<string, (int Count, List<string> Locations)>(StringComparer.Ordinal);
+
+        void ScanParagraph(Paragraph p, string location)
+        {
+            OpenXmlWordEngine.CollectDirectTextRuns(p, out var combined);
+            if (string.IsNullOrEmpty(combined)) return;
+            foreach (Match m in PlaceholderRegex.Matches(combined))
+            {
+                var key = m.Groups[1].Value.Trim();
+                if (key.Length == 0) continue;
+                if (!stats.TryGetValue(key, out var entry))
+                {
+                    entry = (0, new List<string>());
+                }
+                if (!entry.Locations.Contains(location, StringComparer.Ordinal))
+                {
+                    entry.Locations.Add(location);
+                }
+                stats[key] = (entry.Count + 1, entry.Locations);
+            }
+        }
+
+        foreach (var (p, blockId) in OpenXmlWordEngine.MapParagraphToBlockId(body))
+        {
+            ScanParagraph(p, blockId);
+        }
+
+        var hIdx = 0;
+        foreach (var headerPart in mainPart.HeaderParts)
+        {
+            hIdx++;
+            if (headerPart.Header is null) continue;
+            foreach (var p in headerPart.Header.Descendants<Paragraph>())
+            {
+                ScanParagraph(p, $"header_{hIdx}");
+            }
+        }
+
+        var fIdx = 0;
+        foreach (var footerPart in mainPart.FooterParts)
+        {
+            fIdx++;
+            if (footerPart.Footer is null) continue;
+            foreach (var p in footerPart.Footer.Descendants<Paragraph>())
+            {
+                ScanParagraph(p, $"footer_{fIdx}");
+            }
+        }
+
+        var placeholders = stats
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => new WordTemplatePlaceholderInfo(kv.Key, kv.Value.Count, kv.Value.Locations))
+            .ToList();
+        var total = placeholders.Sum(p => p.Count);
+
+        return new WordTemplatePlaceholdersResult(documentId, total, placeholders);
+    }
+
+    public WordFillTemplateResult FillTemplate(
+        string docxPath,
+        string documentId,
+        IReadOnlyDictionary<string, string> values)
+    {
+        OpenXmlWordEngine.EnsureFileExists(docxPath);
+        if (values is null || values.Count == 0)
+        {
+            throw new ArgumentException("At least one template placeholder value is required.", nameof(values));
+        }
+
+        var normalizedValues = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kv in values)
+        {
+            if (!string.IsNullOrWhiteSpace(kv.Key))
+            {
+                normalizedValues[kv.Key.Trim()] = kv.Value ?? string.Empty;
+            }
+        }
+
+        var replacedKeys = new HashSet<string>(StringComparer.Ordinal);
+        var unmatchedKeys = new HashSet<string>(StringComparer.Ordinal);
+        var totalReplaced = 0;
+
+        using (var doc = WordprocessingDocument.Open(docxPath, isEditable: true))
+        {
+            var mainPart = doc.MainDocumentPart ?? throw new InvalidDataException("Invalid DOCX: missing MainDocumentPart.");
+            var body = OpenXmlWordEngine.GetRequiredBody(doc);
+
+            foreach (var p in body.Descendants<Paragraph>())
+            {
+                totalReplaced += ReplacePlaceholdersInParagraph(p, normalizedValues, replacedKeys, unmatchedKeys);
+            }
+
+            foreach (var headerPart in mainPart.HeaderParts)
+            {
+                if (headerPart.Header is null) continue;
+                var changed = 0;
+                foreach (var p in headerPart.Header.Descendants<Paragraph>())
+                {
+                    changed += ReplacePlaceholdersInParagraph(p, normalizedValues, replacedKeys, unmatchedKeys);
+                }
+                if (changed > 0)
+                {
+                    headerPart.Header.Save();
+                    totalReplaced += changed;
+                }
+            }
+
+            foreach (var footerPart in mainPart.FooterParts)
+            {
+                if (footerPart.Footer is null) continue;
+                var changed = 0;
+                foreach (var p in footerPart.Footer.Descendants<Paragraph>())
+                {
+                    changed += ReplacePlaceholdersInParagraph(p, normalizedValues, replacedKeys, unmatchedKeys);
+                }
+                if (changed > 0)
+                {
+                    footerPart.Footer.Save();
+                    totalReplaced += changed;
+                }
+            }
+
+            mainPart.Document!.Save();
+        }
+
+        var summary = $"Filled {totalReplaced} placeholder occurrence(s) across {replacedKeys.Count} field(s).";
+        return new WordFillTemplateResult(
+            documentId,
+            totalReplaced,
+            replacedKeys.OrderBy(k => k, StringComparer.Ordinal).ToList(),
+            unmatchedKeys.OrderBy(k => k, StringComparer.Ordinal).ToList(),
+            summary);
+    }
+
+    public (byte[] Bytes, WordFillTemplateResult Result) FillTemplateToBytes(
+        string docxPath,
+        string documentId,
+        IReadOnlyDictionary<string, string> values)
+    {
+        OpenXmlWordEngine.EnsureFileExists(docxPath);
+        var tempFile = Path.Combine(Path.GetTempPath(), $"oas-fill-{Guid.NewGuid():N}.docx");
+        try
+        {
+            File.Copy(docxPath, tempFile, overwrite: true);
+            var fillResult = FillTemplate(tempFile, documentId, values);
+            var bytes = File.ReadAllBytes(tempFile);
+            return (bytes, fillResult);
+        }
+        finally
+        {
+            try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+        }
+    }
+
+    public WordMailMergeResult BatchMailMergeToBytes(
+        string docxPath,
+        string documentId,
+        WordMailMergeRequest request)
+    {
+        OpenXmlWordEngine.EnsureFileExists(docxPath);
+        if (request.Records is null || request.Records.Count == 0)
+        {
+            throw new ArgumentException("At least one record is required for batch mail-merge.", nameof(request));
+        }
+        if (request.Records.Count > 200)
+        {
+            throw new ArgumentException("Batch mail-merge supports at most 200 records per request.", nameof(request));
+        }
+
+        var format = string.Equals(request.OutputFormat, "merged_docx", StringComparison.OrdinalIgnoreCase)
+            ? "merged_docx"
+            : "zip";
+
+        var totalReplacements = 0;
+
+        if (format == "zip")
+        {
+            using var zipMs = new MemoryStream();
+            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                for (var i = 0; i < request.Records.Count; i++)
+                {
+                    var record = request.Records[i] ?? new Dictionary<string, string>();
+                    var (docBytes, fillRes) = FillTemplateToBytes(docxPath, documentId, record);
+                    totalReplacements += fillRes.ReplacedCount;
+
+                    var entryBase = BuildMailMergeEntryName(documentId, request.FileNamePattern, record, i + 1);
+                    var entryName = $"{entryBase}.docx";
+                    var suffix = 2;
+                    while (!usedNames.Add(entryName))
+                    {
+                        entryName = $"{entryBase}-{suffix++}.docx";
+                    }
+
+                    var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+                    using var entryStream = entry.Open();
+                    entryStream.Write(docBytes, 0, docBytes.Length);
+                }
+            }
+
+            return new WordMailMergeResult(
+                DocumentId: documentId,
+                OutputFormat: "zip",
+                RecordCount: request.Records.Count,
+                TotalReplacements: totalReplacements,
+                FileName: $"{documentId}-mailmerge.zip",
+                ContentType: "application/zip",
+                Bytes: zipMs.ToArray());
+        }
+
+        // Merged single .docx with page breaks between records
+        var mergedTemp = Path.Combine(Path.GetTempPath(), $"oas-merge-{Guid.NewGuid():N}.docx");
+        try
+        {
+            File.Copy(docxPath, mergedTemp, overwrite: true);
+            var recordBodies = new List<List<OpenXmlElement>>();
+
+            for (var i = 0; i < request.Records.Count; i++)
+            {
+                var record = request.Records[i] ?? new Dictionary<string, string>();
+                var (docBytes, fillRes) = FillTemplateToBytes(docxPath, documentId, record);
+                totalReplacements += fillRes.ReplacedCount;
+
+                using var recMs = new MemoryStream(docBytes);
+                using var recDoc = WordprocessingDocument.Open(recMs, isEditable: false);
+                var recBody = OpenXmlWordEngine.GetRequiredBody(recDoc);
+                var clones = recBody.ChildElements
+                    .Where(el => el is not SectionProperties)
+                    .Select(el => el.CloneNode(true))
+                    .ToList();
+                recordBodies.Add(clones);
+            }
+
+            using (var mergedDoc = WordprocessingDocument.Open(mergedTemp, isEditable: true))
+            {
+                var body = OpenXmlWordEngine.GetRequiredBody(mergedDoc);
+                var sectPr = body.Elements<SectionProperties>().LastOrDefault()?.CloneNode(true);
+                body.RemoveAllChildren();
+
+                for (var i = 0; i < recordBodies.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        body.AppendChild(new Paragraph(new Run(new Break { Type = BreakValues.Page })));
+                    }
+                    foreach (var el in recordBodies[i])
+                    {
+                        body.AppendChild(el);
+                    }
+                }
+
+                if (sectPr is not null)
+                {
+                    body.AppendChild(sectPr);
+                }
+
+                mergedDoc.MainDocumentPart!.Document!.Save();
+            }
+
+            return new WordMailMergeResult(
+                DocumentId: documentId,
+                OutputFormat: "merged_docx",
+                RecordCount: request.Records.Count,
+                TotalReplacements: totalReplacements,
+                FileName: $"{documentId}-merged.docx",
+                ContentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                Bytes: File.ReadAllBytes(mergedTemp));
+        }
+        finally
+        {
+            try { if (File.Exists(mergedTemp)) File.Delete(mergedTemp); } catch { }
+        }
+    }
+
+    private static int ReplacePlaceholdersInParagraph(
+        Paragraph paragraph,
+        IReadOnlyDictionary<string, string> values,
+        HashSet<string> replacedKeys,
+        HashSet<string> unmatchedKeys)
+    {
+        var count = 0;
+        var guard = 0;
+
+        while (guard++ < 256)
+        {
+            var runSpans = OpenXmlWordEngine.CollectDirectTextRuns(paragraph, out var combined);
+            if (runSpans.Count == 0 || string.IsNullOrEmpty(combined)) break;
+
+            Match? actionable = null;
+            foreach (Match m in PlaceholderRegex.Matches(combined))
+            {
+                var key = m.Groups[1].Value.Trim();
+                if (values.ContainsKey(key))
+                {
+                    actionable = m;
+                    break;
+                }
+                else if (key.Length > 0)
+                {
+                    unmatchedKeys.Add(key);
+                }
+            }
+
+            if (actionable is null) break;
+
+            var matchKey = actionable.Groups[1].Value.Trim();
+            var replacement = values[matchKey];
+            var matchStart = actionable.Index;
+            var matchEnd = actionable.Index + actionable.Length;
+
+            var overlaps = runSpans.Where(s => s.End > matchStart && s.Start < matchEnd).ToList();
+            if (overlaps.Count == 0) break;
+
+            var anchorNode = overlaps[0].Run;
+            var firstRPr = overlaps[0].Run.RunProperties?.CloneNode(true) as RunProperties;
+
+            var firstOffset = Math.Max(matchStart, overlaps[0].Start) - overlaps[0].Start;
+            if (firstOffset > 0)
+            {
+                paragraph.InsertBefore(CreateRun(overlaps[0].Text[..firstOffset], firstRPr), anchorNode);
+            }
+
+            if (replacement.Length > 0)
+            {
+                paragraph.InsertBefore(CreateRun(replacement, firstRPr), anchorNode);
+            }
+
+            var lastSpan = overlaps[^1];
+            var lastOffset = Math.Min(matchEnd, lastSpan.End) - lastSpan.Start;
+            if (lastOffset < lastSpan.Text.Length)
+            {
+                var lastRPr = lastSpan.Run.RunProperties?.CloneNode(true) as RunProperties;
+                paragraph.InsertBefore(CreateRun(lastSpan.Text[lastOffset..], lastRPr), anchorNode);
+            }
+
+            foreach (var span in overlaps)
+            {
+                span.Run.Remove();
+            }
+
+            replacedKeys.Add(matchKey);
+            count++;
+        }
+
+        return count;
+    }
+
+    private static string BuildMailMergeEntryName(
+        string documentId,
+        string? pattern,
+        IReadOnlyDictionary<string, string> record,
+        int index)
+    {
+        var raw = string.IsNullOrWhiteSpace(pattern)
+            ? $"{documentId}-{index:D3}"
+            : PlaceholderRegex.Replace(pattern, m =>
+            {
+                var key = m.Groups[1].Value.Trim();
+                return record.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val)
+                    ? val.Trim()
+                    : $"{index:D3}";
+            });
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(raw.Length);
+        foreach (var ch in raw)
+        {
+            if (ch == '/' || ch == '\\' || ch == ':' || Array.IndexOf(invalid, ch) >= 0)
+            {
+                sb.Append('_');
+            }
+            else
+            {
+                sb.Append(ch);
+            }
+        }
+        var cleaned = sb.ToString().Trim().Trim('.');
+        return string.IsNullOrEmpty(cleaned) ? $"{documentId}-{index:D3}" : cleaned;
     }
 }

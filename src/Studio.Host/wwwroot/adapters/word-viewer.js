@@ -178,6 +178,7 @@ export class WordRevisionViewer {
     onRequestProposeEdit,
     onRequestPageSetup,
     onRequestInsertMedia,
+    getModelConfig,
     onToast
   }) {
     this.container = container;
@@ -196,6 +197,7 @@ export class WordRevisionViewer {
     this.onRequestProposeEdit = onRequestProposeEdit ?? null;
     this.onRequestPageSetup = onRequestPageSetup ?? null;
     this.onRequestInsertMedia = onRequestInsertMedia ?? null;
+    this.getModelConfig = getModelConfig ?? null;
     this.onToast = onToast ?? (() => {});
 
     this.projection = null;
@@ -204,6 +206,8 @@ export class WordRevisionViewer {
     this.firstTableId = '';
     this.tableCount = 0;
     this.markdownPreview = null;
+    this.dragSourceBlockId = '';
+    this.busyCommentIds = new Set();
   }
 
   setDocument(documentId) {
@@ -296,13 +300,16 @@ export class WordRevisionViewer {
     }
 
     const headings = blocks.filter((b) => b.headingLevel);
+    const outlineHintHtml = headings.length >= 2
+      ? `<div class="word-outline-hint">${escapeHtml(t('word.outline.dragHint'))}</div>`
+      : '';
     const outlineHtml = headings.length === 0
       ? `<div class="word-muted">${escapeHtml(t('word.outline.empty'))}</div>`
-      : headings.map((h) => {
+      : `${outlineHintHtml}${headings.map((h, idx) => {
           const lvl = Math.min(Math.max(Number(h.headingLevel) || 1, 1), 6);
           const active = h.blockId === this.selectedBlockId ? ' is-active' : '';
-          return `<button type="button" class="word-outline-item lvl-${lvl}${active}" data-jump-block="${escapeHtml(h.blockId)}" title="${escapeHtml(h.plainText)}">${escapeHtml(h.plainText || h.blockId)}</button>`;
-        }).join('');
+          return `<button type="button" class="word-outline-item lvl-${lvl}${active}" draggable="true" data-jump-block="${escapeHtml(h.blockId)}" data-heading-block-id="${escapeHtml(h.blockId)}" data-heading-level="${lvl}" data-heading-index="${idx}" title="${escapeHtml(h.plainText)}"><span class="word-outline-drag-handle" aria-hidden="true">⋮⋮</span><span class="word-outline-text">${escapeHtml(h.plainText || h.blockId)}</span></button>`;
+        }).join('')}`;
 
     const { html: docHtml, tableCount, firstTableId } = renderBlocksWithTables(blocks, this.viewMode, this.selectedBlockId);
     this.tableCount = tableCount;
@@ -346,20 +353,28 @@ export class WordRevisionViewer {
 
     const commentHtml = comments.length === 0
       ? `<div class="word-muted">${escapeHtml(t('word.review.noComments'))}</div>`
-      : comments.map((c) => `
-          <div class="rev-card">
-            <div class="rev-card-head">
-              <span class="rev-badge-comment">${escapeHtml(t('word.review.comment'))} #${escapeHtml(c.commentId)}</span>
-              <button type="button" class="word-jump-chip" data-jump-block="${escapeHtml(c.blockId)}">${escapeHtml(c.blockId)}</button>
-              <span class="word-muted">${escapeHtml(c.author || 'unknown')}</span>
+      : comments.map((c) => {
+          const isBusy = this.busyCommentIds.has(String(c.commentId));
+          const busyAttr = isBusy ? ' disabled' : '';
+          const adoptLabel = isBusy ? t('word.review.aiWorking') : t('word.review.aiAdopt');
+          const rewriteLabel = isBusy ? t('word.review.aiWorking') : t('word.review.aiRewrite');
+          return `
+            <div class="rev-card" data-comment-card="${escapeHtml(c.commentId)}">
+              <div class="rev-card-head">
+                <span class="rev-badge-comment">${escapeHtml(t('word.review.comment'))} #${escapeHtml(c.commentId)}</span>
+                <button type="button" class="word-jump-chip" data-jump-block="${escapeHtml(c.blockId)}">${escapeHtml(c.blockId)}</button>
+                <span class="word-muted">${escapeHtml(c.author || 'unknown')}</span>
+              </div>
+              <div class="rev-card-text">${escapeHtml(c.text)}</div>
+              <div class="word-comment-actions">
+                <button type="button" class="word-ai-btn" data-comment-ai-adopt="${escapeHtml(c.commentId)}"${busyAttr}>${escapeHtml(adoptLabel)}</button>
+                <button type="button" class="word-ai-btn word-ai-btn-secondary" data-comment-ai-rewrite="${escapeHtml(c.commentId)}"${busyAttr}>${escapeHtml(rewriteLabel)}</button>
+                <button type="button" class="word-qb-btn" data-comment-reply="${escapeHtml(c.commentId)}"${busyAttr}>${escapeHtml(t('word.review.reply'))}</button>
+                <button type="button" class="word-qb-btn" data-comment-delete="${escapeHtml(c.commentId)}"${busyAttr}>${escapeHtml(t('word.review.delete'))}</button>
+              </div>
             </div>
-            <div class="rev-card-text">${escapeHtml(c.text)}</div>
-            <div class="word-comment-actions">
-              <button type="button" class="word-qb-btn" data-comment-reply="${escapeHtml(c.commentId)}">${escapeHtml(t('word.review.reply'))}</button>
-              <button type="button" class="word-qb-btn" data-comment-delete="${escapeHtml(c.commentId)}">${escapeHtml(t('word.review.delete'))}</button>
-            </div>
-          </div>
-        `).join('');
+          `;
+        }).join('');
 
     const hasSelection = Boolean(this.selectedBlockId);
     const hasTable = Boolean(this.getActiveTableId());
@@ -453,7 +468,7 @@ export class WordRevisionViewer {
           </div>
           <div class="word-section-title">${escapeHtml(t('word.review.revisionsTitle', { count: revisions.length }))}</div>
           <div class="word-card-stack">${revHtml}</div>
-          <div class="word-section-title" style="margin-top:14px;">${escapeHtml(t('word.review.commentsTitle', { count: comments.length }))}</div>
+          <div class="word-section-title word-section-title-spaced">${escapeHtml(t('word.review.commentsTitle', { count: comments.length }))}</div>
           <div class="word-card-stack">${commentHtml}</div>
         `;
       }
@@ -492,7 +507,7 @@ export class WordRevisionViewer {
             <aside class="word-review-pane">
               <div class="word-section-title">${escapeHtml(t('word.review.revisionsTitle', { count: revisions.length }))}</div>
               <div class="word-card-stack">${revHtml}</div>
-              <div class="word-section-title" style="margin-top:14px;">${escapeHtml(t('word.review.commentsTitle', { count: comments.length }))}</div>
+              <div class="word-section-title word-section-title-spaced">${escapeHtml(t('word.review.commentsTitle', { count: comments.length }))}</div>
               <div class="word-card-stack">${commentHtml}</div>
             </aside>
           </div>
@@ -659,6 +674,22 @@ export class WordRevisionViewer {
       });
     });
 
+    this._queryAll('[data-comment-ai-adopt]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const commentId = btn.getAttribute('data-comment-ai-adopt');
+        if (!commentId) return;
+        await this.applyCommentAction(commentId, 'adopt');
+      });
+    });
+
+    this._queryAll('[data-comment-ai-rewrite]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const commentId = btn.getAttribute('data-comment-ai-rewrite');
+        if (!commentId) return;
+        await this.applyCommentAction(commentId, 'rewrite');
+      });
+    });
+
     this._queryAll('[data-comment-reply]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const commentId = btn.getAttribute('data-comment-reply');
@@ -708,6 +739,182 @@ export class WordRevisionViewer {
         }
       });
     });
+
+    this._bindOutlineDragEvents();
+  }
+
+  _isDescendantHeading(outlineItems, sourceId, targetId) {
+    const srcIdx = outlineItems.findIndex((el) => el.getAttribute('data-heading-block-id') === sourceId);
+    const tgtIdx = outlineItems.findIndex((el) => el.getAttribute('data-heading-block-id') === targetId);
+    if (srcIdx < 0 || tgtIdx <= srcIdx) return false;
+    const srcLvl = Number(outlineItems[srcIdx].getAttribute('data-heading-level') || '1');
+    for (let i = srcIdx + 1; i <= tgtIdx; i++) {
+      const lvl = Number(outlineItems[i].getAttribute('data-heading-level') || '1');
+      if (lvl <= srcLvl) return false;
+    }
+    return true;
+  }
+
+  _clearOutlineDragClasses(outlineItems) {
+    outlineItems.forEach((el) => {
+      el.classList.remove('is-dragging', 'drop-before', 'drop-after', 'drop-invalid');
+    });
+  }
+
+  _bindOutlineDragEvents() {
+    const outlineItems = this._queryAll('.word-outline-item[data-heading-block-id]');
+    if (outlineItems.length < 2) return;
+
+    outlineItems.forEach((item, idx) => {
+      item.addEventListener('dragstart', (ev) => {
+        const sourceId = item.getAttribute('data-heading-block-id') || '';
+        this.dragSourceBlockId = sourceId;
+        item.classList.add('is-dragging');
+        if (ev.dataTransfer) {
+          ev.dataTransfer.effectAllowed = 'move';
+          ev.dataTransfer.setData('text/plain', sourceId);
+        }
+      });
+
+      item.addEventListener('dragover', (ev) => {
+        const sourceId = this.dragSourceBlockId;
+        const targetId = item.getAttribute('data-heading-block-id') || '';
+        if (!sourceId || !targetId || sourceId === targetId) return;
+
+        ev.preventDefault();
+        outlineItems.forEach((el) => el.classList.remove('drop-before', 'drop-after', 'drop-invalid'));
+
+        if (this._isDescendantHeading(outlineItems, sourceId, targetId)) {
+          item.classList.add('drop-invalid');
+          if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'none';
+          return;
+        }
+
+        const rect = item.getBoundingClientRect();
+        const isAfter = (ev.clientY - rect.top) > rect.height / 2;
+        item.classList.add(isAfter ? 'drop-after' : 'drop-before');
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+      });
+
+      item.addEventListener('dragleave', () => {
+        item.classList.remove('drop-before', 'drop-after', 'drop-invalid');
+      });
+
+      item.addEventListener('drop', async (ev) => {
+        ev.preventDefault();
+        const sourceId = this.dragSourceBlockId || ev.dataTransfer?.getData('text/plain') || '';
+        const targetId = item.getAttribute('data-heading-block-id') || '';
+        const rect = item.getBoundingClientRect();
+        const position = (ev.clientY - rect.top) > rect.height / 2 ? 'after' : 'before';
+
+        const invalid = this._isDescendantHeading(outlineItems, sourceId, targetId);
+        this._clearOutlineDragClasses(outlineItems);
+        this.dragSourceBlockId = '';
+
+        if (!sourceId || !targetId || sourceId === targetId) return;
+        if (invalid) {
+          this.onToast(t('word.outline.invalidDrop'), true);
+          return;
+        }
+        await this.reorderOutlineSection(sourceId, targetId, position);
+      });
+
+      item.addEventListener('dragend', () => {
+        this._clearOutlineDragClasses(outlineItems);
+        this.dragSourceBlockId = '';
+      });
+
+      item.addEventListener('keydown', async (ev) => {
+        if (ev.key === 'Escape' && this.dragSourceBlockId) {
+          this._clearOutlineDragClasses(outlineItems);
+          this.dragSourceBlockId = '';
+          return;
+        }
+        if (ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+          ev.preventDefault();
+          const sourceId = item.getAttribute('data-heading-block-id') || '';
+          const neighborIdx = ev.key === 'ArrowUp' ? idx - 1 : idx + 1;
+          if (neighborIdx < 0 || neighborIdx >= outlineItems.length) return;
+          const targetId = outlineItems[neighborIdx].getAttribute('data-heading-block-id') || '';
+          if (!sourceId || !targetId || this._isDescendantHeading(outlineItems, sourceId, targetId)) return;
+          await this.reorderOutlineSection(sourceId, targetId, ev.key === 'ArrowUp' ? 'before' : 'after');
+        }
+      });
+    });
+  }
+
+  async reorderOutlineSection(sourceHeadingBlockId, targetHeadingBlockId, position = 'before') {
+    const res = await fetch('/api/word/outline/reorder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: this.workspaceId,
+        branchId: this.branchId,
+        documentId: this.documentId,
+        sourceHeadingBlockId,
+        targetHeadingBlockId,
+        position,
+        author: 'human:studio'
+      })
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      this.onTrace('word.outline.reorder.err', payload);
+      this.onToast(payload.error || t('word.outline.reorderFailed'), true);
+      return false;
+    }
+    this.onTrace('word.outline.reorder', payload.result ?? payload);
+    if (payload.track?.projection) this.render(payload.track.projection);
+    else await this.load();
+    await this.onMutated(payload);
+    this.onToast(t('word.outline.reordered'), false);
+    return true;
+  }
+
+  async applyCommentAction(commentId, mode = 'adopt') {
+    const cid = String(commentId);
+    if (this.busyCommentIds.has(cid)) return false;
+    this.busyCommentIds.add(cid);
+    if (this.projection) this.render(this.projection);
+
+    try {
+      const cfg = typeof this.getModelConfig === 'function' ? this.getModelConfig() : null;
+      const modelConfig = cfg && cfg.baseUrl && cfg.model
+        ? { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey || '', model: cfg.model }
+        : null;
+
+      const res = await fetch('/api/word/comments/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: this.workspaceId,
+          branchId: this.branchId,
+          documentId: this.documentId,
+          commentId: cid,
+          mode,
+          resolveComment: false,
+          modelConfig,
+          author: 'agent:word-ai'
+        })
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        this.onTrace('word.comment.apply.err', payload);
+        this.onToast(payload.error || t('word.review.aiFailed'), true);
+        return false;
+      }
+      this.onTrace('word.comment.apply', payload.result ?? payload);
+      const srcKey = `word.review.source.${payload.result?.source || 'deterministic'}`;
+      const srcLabel = t(srcKey);
+      if (payload.track?.projection) this.render(payload.track.projection);
+      else await this.load();
+      await this.onMutated(payload);
+      this.onToast(t('word.review.aiApplied', { id: cid, source: srcLabel }), false);
+      return true;
+    } finally {
+      this.busyCommentIds.delete(cid);
+      if (this.projection) this.render(this.projection);
+    }
   }
 
   async formatSelected(options) {

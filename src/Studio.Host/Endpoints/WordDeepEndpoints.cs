@@ -1,3 +1,4 @@
+using Studio.Core.Agent;
 using Studio.Core.Bridge;
 using Studio.Host.Adapters.Word;
 
@@ -82,6 +83,57 @@ public sealed record WordInsertMediaHttpRequest(
     double? HeightIn = null,
     string? AltText = null,
     string? Caption = null,
+    string? Author = null,
+    string? CommitMessage = null);
+
+public sealed record WordReorderOutlineHttpRequest(
+    string WorkspaceId,
+    string BranchId,
+    string DocumentId,
+    string SourceHeadingBlockId,
+    string TargetHeadingBlockId,
+    string? Position = "before",
+    string? Author = null,
+    string? CommitMessage = null);
+
+public sealed record WordApplyCommentHttpRequest(
+    string WorkspaceId,
+    string BranchId,
+    string DocumentId,
+    string CommentId,
+    string? Mode = "adopt",
+    string? ReplacementText = null,
+    bool ResolveComment = false,
+    ChatModelConfig? ModelConfig = null,
+    string? Author = null,
+    string? CommitMessage = null);
+
+public sealed record WordFillTemplateHttpRequest(
+    string WorkspaceId,
+    string BranchId,
+    string DocumentId,
+    Dictionary<string, string> Values,
+    bool ApplyToDocument = true,
+    bool Download = false,
+    string? Author = null,
+    string? CommitMessage = null);
+
+public sealed record WordMailMergeHttpRequest(
+    string DocumentId,
+    List<Dictionary<string, string>> Records,
+    string? OutputFormat = "zip",
+    string? FileNamePattern = null);
+
+public sealed record WordInsertStructureHttpRequest(
+    string WorkspaceId,
+    string BranchId,
+    string DocumentId,
+    string Kind,
+    string? AnchorBlockId = null,
+    string? Position = "after",
+    string? Text = null,
+    List<string>? Items = null,
+    List<List<string>>? TableRows = null,
     string? Author = null,
     string? CommitMessage = null);
 
@@ -265,6 +317,183 @@ public static class WordDeepEndpoints
                 return Results.Ok(result);
             }
             catch (Exception ex) when (ex is ArgumentException or FileNotFoundException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPost("/api/word/outline/reorder", async (
+            WordReorderOutlineHttpRequest req,
+            WordDocumentStore wordStore,
+            CanvasRpcBridge bridge,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var (result, track) = await wordStore.ReorderOutlineSectionAndTrackAsync(
+                    req.WorkspaceId,
+                    req.BranchId,
+                    req.DocumentId,
+                    new WordReorderOutlineRequest(
+                        req.SourceHeadingBlockId,
+                        req.TargetHeadingBlockId,
+                        string.IsNullOrWhiteSpace(req.Position) ? "before" : req.Position!,
+                        string.IsNullOrWhiteSpace(req.Author) ? "human:studio" : req.Author!),
+                    req.CommitMessage,
+                    ct);
+
+                await bridge.TryPushEventAsync(req.WorkspaceId, "word_render_projection", new { documentId = req.DocumentId, projection = track.Projection }, ct);
+                return Results.Ok(new { result, track });
+            }
+            catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or InvalidOperationException or FileNotFoundException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPost("/api/word/comments/apply", async (
+            WordApplyCommentHttpRequest req,
+            WordDocumentStore wordStore,
+            CanvasRpcBridge bridge,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var (result, track) = await wordStore.ApplyCommentActionAndTrackAsync(
+                    req.WorkspaceId,
+                    req.BranchId,
+                    req.DocumentId,
+                    new WordApplyCommentRequest(
+                        req.CommentId,
+                        string.IsNullOrWhiteSpace(req.Mode) ? "adopt" : req.Mode!,
+                        req.ReplacementText,
+                        req.ResolveComment,
+                        string.IsNullOrWhiteSpace(req.Author) ? "agent:word-ai" : req.Author!),
+                    req.ModelConfig,
+                    req.CommitMessage,
+                    ct);
+
+                await bridge.TryPushEventAsync(req.WorkspaceId, "word_render_projection", new { documentId = req.DocumentId, projection = track.Projection }, ct);
+                return Results.Ok(new { result, track });
+            }
+            catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or InvalidOperationException or FileNotFoundException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapGet("/api/word/template/placeholders", async (
+            string? documentId,
+            WordDocumentStore wordStore,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var docId = string.IsNullOrWhiteSpace(documentId) ? "report-q4-01" : documentId.Trim();
+                var result = await wordStore.InspectTemplatePlaceholdersAsync(docId, ct);
+                return Results.Ok(result);
+            }
+            catch (Exception ex) when (ex is ArgumentException or FileNotFoundException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPost("/api/word/template/fill", async (
+            WordFillTemplateHttpRequest req,
+            WordDocumentStore wordStore,
+            CanvasRpcBridge bridge,
+            HttpResponse httpResponse,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                if (req.Download || !req.ApplyToDocument)
+                {
+                    var (bytes, fillRes) = await wordStore.ExportFilledTemplateAsync(req.DocumentId, req.Values ?? new Dictionary<string, string>(), ct);
+                    httpResponse.Headers["X-Template-Replaced"] = fillRes.ReplacedCount.ToString();
+                    return Results.File(
+                        bytes,
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        $"{req.DocumentId}-filled.docx");
+                }
+
+                var (result, track) = await wordStore.FillTemplateAndTrackAsync(
+                    req.WorkspaceId,
+                    req.BranchId,
+                    req.DocumentId,
+                    new WordFillTemplateRequest(
+                        req.Values ?? new Dictionary<string, string>(),
+                        ApplyToDocument: true,
+                        Author: string.IsNullOrWhiteSpace(req.Author) ? "human:studio" : req.Author!),
+                    req.CommitMessage,
+                    ct);
+
+                await bridge.TryPushEventAsync(req.WorkspaceId, "word_render_projection", new { documentId = req.DocumentId, projection = track.Projection }, ct);
+                return Results.Ok(new { result, track });
+            }
+            catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or InvalidOperationException or FileNotFoundException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPost("/api/word/template/mail-merge", async (
+            WordMailMergeHttpRequest req,
+            WordDocumentStore wordStore,
+            HttpResponse httpResponse,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var records = (req.Records ?? [])
+                    .Select(r => (IReadOnlyDictionary<string, string>)(r ?? new Dictionary<string, string>()))
+                    .ToList();
+                var result = await wordStore.BatchMailMergeAsync(
+                    req.DocumentId,
+                    new WordMailMergeRequest(
+                        records,
+                        string.IsNullOrWhiteSpace(req.OutputFormat) ? "zip" : req.OutputFormat!,
+                        req.FileNamePattern),
+                    ct);
+
+                httpResponse.Headers["X-MailMerge-Records"] = result.RecordCount.ToString();
+                httpResponse.Headers["X-MailMerge-Replacements"] = result.TotalReplacements.ToString();
+                return Results.File(result.Bytes, result.ContentType, result.FileName);
+            }
+            catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or InvalidOperationException or FileNotFoundException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPost("/api/word/insert-structure", async (
+            WordInsertStructureHttpRequest req,
+            WordDocumentStore wordStore,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var tableRows = req.TableRows?
+                    .Select(r => (IReadOnlyList<string>)(r ?? []))
+                    .ToList();
+                var (result, track) = await wordStore.InsertStructureAndTrackAsync(
+                    req.WorkspaceId,
+                    req.BranchId,
+                    req.DocumentId,
+                    new WordInsertStructureRequest(
+                        Kind: req.Kind,
+                        AnchorBlockId: req.AnchorBlockId,
+                        Position: string.IsNullOrWhiteSpace(req.Position) ? "after" : req.Position!,
+                        Text: req.Text,
+                        Items: req.Items,
+                        TableRows: tableRows,
+                        Author: string.IsNullOrWhiteSpace(req.Author) ? "human:studio" : req.Author!),
+                    req.CommitMessage,
+                    ct);
+                return Results.Ok(new { result, track });
+            }
+            catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or InvalidOperationException or FileNotFoundException)
             {
                 return Results.BadRequest(new { error = ex.Message });
             }

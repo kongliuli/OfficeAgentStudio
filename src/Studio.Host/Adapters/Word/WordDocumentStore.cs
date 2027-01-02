@@ -1,7 +1,11 @@
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
+using Studio.Core.Agent;
 using Studio.Core.GitEngine;
 using Studio.Core.Security;
 
@@ -473,7 +477,8 @@ public sealed class WordDocumentStore
         var path = ResolveDocxPath(documentId);
 
         if (string.Equals(request.Action, "inspect", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(request.Action, "export_markdown", StringComparison.OrdinalIgnoreCase))
+            string.Equals(request.Action, "export_markdown", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(request.Action, "inspect_placeholders", StringComparison.OrdinalIgnoreCase))
         {
             return (_deepEngine.ManageSections(path, request), null);
         }
@@ -546,6 +551,242 @@ public sealed class WordDocumentStore
         {
             DocumentIdGuard.TryDeleteFile(staging);
             throw;
+        }
+    }
+
+    public async Task<(WordReorderOutlineResult Result, WordMutationTrackReceipt Track)> ReorderOutlineSectionAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordReorderOutlineRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _deepEngine.ReorderOutlineSection(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"调整章节顺序：「{TruncateText(result.SourceHeadingText, 18)}」移至「{TruncateText(result.TargetHeadingText, 18)}」{(result.Position == "after" ? "之后" : "之前")}"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "human:studio" : request.Author,
+                message,
+                new { tool = "word_reorder_outline", result.SourceHeadingBlockId, result.TargetHeadingBlockId, result.Position, result.MovedElementCount },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(WordApplyCommentResult Result, WordMutationTrackReceipt Track)> ApplyCommentActionAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordApplyCommentRequest request,
+        ChatModelConfig? modelConfig = null,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+
+            string? llmText = null;
+            var source = "deterministic";
+            if (string.IsNullOrWhiteSpace(request.ReplacementText) &&
+                modelConfig is not null &&
+                !string.IsNullOrWhiteSpace(modelConfig.BaseUrl) &&
+                !string.IsNullOrWhiteSpace(modelConfig.Model))
+            {
+                var ctx = _deepEngine.ExtractCommentContext(staging, request.CommentId);
+                llmText = await TryGenerateLlmCommentRewriteAsync(ctx, request.Mode, modelConfig, ct);
+                source = !string.IsNullOrWhiteSpace(llmText) ? "llm" : "deterministic-fallback";
+            }
+
+            var result = _deepEngine.ApplyCommentAction(staging, _engine, request, llmText, source);
+            var modeLabel = result.Mode == "rewrite" ? "AI 改写" : "AI 采纳";
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"批注 #{result.CommentId} {modeLabel}（{result.BlockId}）"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "agent:word-ai" : request.Author,
+                message,
+                new { tool = "word_apply_comment", result.CommentId, result.BlockId, result.Mode, result.Source, result.DeletedRevisionId, result.InsertedRevisionId },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<WordTemplatePlaceholdersResult> InspectTemplatePlaceholdersAsync(
+        string documentId,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        return _deepEngine.InspectTemplatePlaceholders(path, documentId);
+    }
+
+    public async Task<(WordFillTemplateResult Result, WordMutationTrackReceipt Track)> FillTemplateAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        WordFillTemplateRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _deepEngine.FillTemplate(staging, documentId, request.Values);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"填充模板占位符（替换 {result.ReplacedCount} 处）"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "human:studio" : request.Author,
+                message,
+                new { tool = "word_fill_template", result.ReplacedCount, result.ReplacedKeys },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(byte[] Bytes, WordFillTemplateResult Result)> ExportFilledTemplateAsync(
+        string documentId,
+        IReadOnlyDictionary<string, string> values,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        return _deepEngine.FillTemplateToBytes(path, documentId, values);
+    }
+
+    public async Task<WordMailMergeResult> BatchMailMergeAsync(
+        string documentId,
+        WordMailMergeRequest request,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolveDocxPath(documentId);
+        return _deepEngine.BatchMailMergeToBytes(path, documentId, request);
+    }
+
+    private static async Task<string?> TryGenerateLlmCommentRewriteAsync(
+        WordDeepEngine.CommentAnchorContext ctx,
+        string mode,
+        ChatModelConfig config,
+        CancellationToken ct)
+    {
+        try
+        {
+            var baseUrl = config.BaseUrl.Trim().TrimEnd('/');
+            var endpoint = baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
+                ? baseUrl
+                : $"{baseUrl}/chat/completions";
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+
+            var systemPrompt = string.Equals(mode, "rewrite", StringComparison.OrdinalIgnoreCase)
+                ? "You are a precise document editor. Rewrite the target text span to fulfill the reviewer's comment concisely and professionally. Return ONLY the replacement text with no quotes or explanations."
+                : "You are a precise document editor. Apply the reviewer's comment directly to the target text span. Return ONLY the replacement text with no quotes or explanations.";
+
+            var userPrompt = $"Target text: {ctx.AnchoredText}\nFull paragraph: {ctx.BlockPlainText}\nReview comment: {ctx.OriginalCommentLine}";
+
+            var bodyObj = new JsonObject
+            {
+                ["model"] = config.Model.Trim(),
+                ["temperature"] = 0.2,
+                ["messages"] = new JsonArray
+                {
+                    new JsonObject { ["role"] = "system", ["content"] = systemPrompt },
+                    new JsonObject { ["role"] = "user", ["content"] = userPrompt }
+                }
+            };
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            {
+                Content = new StringContent(bodyObj.ToJsonString(), Encoding.UTF8, "application/json")
+            };
+            if (!string.IsNullOrWhiteSpace(config.ApiKey))
+            {
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.ApiKey.Trim());
+            }
+
+            using var resp = await http.SendAsync(req, cts.Token);
+            if (!resp.IsSuccessStatusCode) return null;
+
+            var json = await resp.Content.ReadAsStringAsync(cts.Token);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("choices", out var choices) &&
+                choices.ValueKind == JsonValueKind.Array &&
+                choices.GetArrayLength() > 0 &&
+                choices[0].TryGetProperty("message", out var msg) &&
+                msg.TryGetProperty("content", out var content) &&
+                content.ValueKind == JsonValueKind.String)
+            {
+                var text = content.GetString()?.Trim();
+                return string.IsNullOrWhiteSpace(text) ? null : text;
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
         }
     }
 
