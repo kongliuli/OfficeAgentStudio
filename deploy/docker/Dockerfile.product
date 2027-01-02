@@ -1,0 +1,99 @@
+# syntax=docker/dockerfile:1
+
+# ==============================================================================
+# OfficeAgentStudio — Isolated Single-Product Container Image
+#
+# Supported PRODUCT values and default ports:
+#   ExcelAgent (5181) | WordAgent (5182) | PdfAgent (5183) | PptAgent (5184)
+#
+# Build example (from repository root):
+#   docker build -f deploy/docker/Dockerfile.product \
+#     --build-arg PRODUCT=ExcelAgent \
+#     --build-arg PORT=5181 \
+#     -t office-agent-studio/excel-agent:3.0.0 .
+# ==============================================================================
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+
+ARG PRODUCT=ExcelAgent
+
+WORKDIR /src
+
+# Validate PRODUCT early to fail fast on typos
+RUN case "${PRODUCT}" in \
+      ExcelAgent|WordAgent|PdfAgent|PptAgent) ;; \
+      *) echo "Unsupported PRODUCT='${PRODUCT}'. Expected ExcelAgent | WordAgent | PdfAgent | PptAgent." >&2; exit 1 ;; \
+    esac
+
+# Copy solution, shared targets, and project files first for Docker layer caching
+COPY OfficeAgentStudio.sln ./
+COPY src/Studio.Core/Studio.Core.csproj src/Studio.Core/
+COPY src/Studio.Host/Studio.Host.csproj src/Studio.Host/
+COPY src/Products/ProductHost.targets src/Products/
+COPY src/Products/ExcelAgent/ExcelAgent.csproj src/Products/ExcelAgent/
+COPY src/Products/WordAgent/WordAgent.csproj src/Products/WordAgent/
+COPY src/Products/PdfAgent/PdfAgent.csproj src/Products/PdfAgent/
+COPY src/Products/PptAgent/PptAgent.csproj src/Products/PptAgent/
+
+RUN dotnet restore "src/Products/${PRODUCT}/${PRODUCT}.csproj" --nologo
+
+# Copy source tree (including Studio.Web.Core, Studio.Core skills, and product wwwroot assets)
+COPY src/ src/
+
+# Publish only the selected standalone product; ProductHost.targets isolates wwwroot & builtin skills
+RUN dotnet publish "src/Products/${PRODUCT}/${PRODUCT}.csproj" \
+      -c Release \
+      --self-contained false \
+      --no-restore \
+      -o /out \
+      --nologo \
+    && test -f "/out/${PRODUCT}.dll" \
+    && test -d "/out/wwwroot" \
+    && test -d "/out/skills/builtin"
+
+# ==============================================================================
+# Lightweight ASP.NET Core 10 Runtime Image (non-root user)
+# ==============================================================================
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+
+ARG PRODUCT=ExcelAgent
+ARG PORT=5181
+
+# Install minimal runtime tools:
+# - curl: container HEALTHCHECK probe
+# - git: required by NativeGitColdRepository (Office-Git cold archive initialization)
+# - ca-certificates: outbound HTTPS when calling user-configured LLM endpoints
+# - fonts-dejavu-core: lightweight TTF font fallback for PdfAgent/PDFsharp on Linux
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+         ca-certificates \
+         curl \
+         fonts-dejavu-core \
+         git \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PRODUCT_NAME=${PRODUCT} \
+    PORT=${PORT} \
+    ASPNETCORE_URLS=http://0.0.0.0:${PORT} \
+    ASPNETCORE_ENVIRONMENT=Production \
+    DOTNET_EnableDiagnostics=0 \
+    Studio__DataDir=/data
+
+WORKDIR /app
+
+COPY --from=build --chown=app:app /out /app
+
+RUN mkdir -p /data && chown -R app:app /data
+
+USER app
+
+EXPOSE ${PORT}
+
+VOLUME ["/data"]
+
+# /api/skills is registered on all 4 isolated product hosts via StudioCoreSkillEndpoints
+# and returns HTTP 200 JSON with zero side effects.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT}/api/skills" > /dev/null || exit 1
+
+ENTRYPOINT ["sh", "-c", "exec dotnet \"/app/${PRODUCT_NAME}.dll\""]

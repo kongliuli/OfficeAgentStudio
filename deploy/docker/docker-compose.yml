@@ -1,0 +1,120 @@
+name: office-agent-studio
+
+services:
+  excel-agent:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.product
+      args:
+        PRODUCT: ExcelAgent
+        PORT: 5181
+    image: office-agent-studio/excel-agent:${OAS_IMAGE_TAG:-3.0.0}
+    container_name: oas-excel-agent
+    restart: unless-stopped
+    ports:
+      - "${EXCEL_AGENT_PORT:-5181}:5181"
+    environment:
+      ASPNETCORE_URLS: "http://0.0.0.0:5181"
+      ASPNETCORE_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Production}"
+      Studio__DataDir: "/data"
+      Studio__DefaultWorkspaceId: "${EXCEL_WORKSPACE_ID:-excel-main}"
+      Studio__DefaultDocumentId: "${EXCEL_DOCUMENT_ID:-fin-model-01}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+    volumes:
+      - excel-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5181/api/skills > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  word-agent:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.product
+      args:
+        PRODUCT: WordAgent
+        PORT: 5182
+    image: office-agent-studio/word-agent:${OAS_IMAGE_TAG:-3.0.0}
+    container_name: oas-word-agent
+    restart: unless-stopped
+    ports:
+      - "${WORD_AGENT_PORT:-5182}:5182"
+    environment:
+      ASPNETCORE_URLS: "http://0.0.0.0:5182"
+      ASPNETCORE_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Production}"
+      Studio__DataDir: "/data"
+      Studio__DefaultWorkspaceId: "${WORD_WORKSPACE_ID:-word-main}"
+      Studio__DefaultDocumentId: "${WORD_DOCUMENT_ID:-report-q4-01}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+    volumes:
+      - word-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5182/api/skills > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  pdf-agent:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.product
+      args:
+        PRODUCT: PdfAgent
+        PORT: 5183
+    image: office-agent-studio/pdf-agent:${OAS_IMAGE_TAG:-3.0.0}
+    container_name: oas-pdf-agent
+    restart: unless-stopped
+    ports:
+      - "${PDF_AGENT_PORT:-5183}:5183"
+    environment:
+      ASPNETCORE_URLS: "http://0.0.0.0:5183"
+      ASPNETCORE_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Production}"
+      Studio__DataDir: "/data"
+      Studio__DefaultWorkspaceId: "${PDF_WORKSPACE_ID:-pdf-main}"
+      Studio__DefaultDocumentId: "${PDF_DOCUMENT_ID:-filing-q4-01}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+    volumes:
+      - pdf-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5183/api/skills > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  ppt-agent:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.product
+      args:
+        PRODUCT: PptAgent
+        PORT: 5184
+    image: office-agent-studio/ppt-agent:${OAS_IMAGE_TAG:-3.0.0}
+    container_name: oas-ppt-agent
+    restart: unless-stopped
+    ports:
+      - "${PPT_AGENT_PORT:-5184}:5184"
+    environment:
+      ASPNETCORE_URLS: "http://0.0.0.0:5184"
+      ASPNETCORE_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Production}"
+      Studio__DataDir: "/data"
+      Studio__DefaultWorkspaceId: "${PPT_WORKSPACE_ID:-ppt-main}"
+      Studio__DefaultDocumentId: "${PPT_DOCUMENT_ID:-deck-q4-01}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+    volumes:
+      - ppt-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5184/api/skills > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  excel-data:
+  word-data:
+  pdf-data:
+  ppt-data:

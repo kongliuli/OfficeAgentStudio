@@ -1,0 +1,207 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v3.0.0). Leave empty to only build and upload workflow artifacts."
+        required: false
+        type: string
+        default: ""
+      release_name:
+        description: "GitHub Release title (defaults to tag name)."
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark GitHub Release as prerelease."
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "true"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  package:
+    name: Package ${{ matrix.product }} (${{ matrix.runtime }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        product:
+          - ExcelAgent
+          - WordAgent
+          - PdfAgent
+          - PptAgent
+        runtime:
+          - linux-x64
+          - win-x64
+          - osx-arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Resolve version label
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            VERSION="${INPUT_TAG}"
+          else
+            VERSION="dev-${GITHUB_SHA:0:7}"
+          fi
+          echo "value=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved package version: ${VERSION}"
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+
+      - name: Publish isolated product
+        run: |
+          node scripts/publish-products.mjs \
+            --product "${{ matrix.product }}" \
+            --runtime "${{ matrix.runtime }}" \
+            --configuration Release \
+            --output publish-stage
+
+      - name: Package release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          PRODUCT="${{ matrix.product }}"
+          RUNTIME="${{ matrix.runtime }}"
+          VERSION="${{ steps.version.outputs.value }}"
+          STAGE_DIR="publish-stage/${PRODUCT}"
+          mkdir -p dist
+
+          if [[ ! -d "${STAGE_DIR}" ]]; then
+            echo "Expected publish output directory not found: ${STAGE_DIR}" >&2
+            exit 1
+          fi
+
+          if [[ "${RUNTIME}" == win-* ]]; then
+            ARCHIVE="dist/${PRODUCT}-${VERSION}-${RUNTIME}.zip"
+            (cd "${STAGE_DIR}" && zip -rq "${GITHUB_WORKSPACE}/${ARCHIVE}" .)
+          else
+            ARCHIVE="dist/${PRODUCT}-${VERSION}-${RUNTIME}.tar.gz"
+            tar -C "${STAGE_DIR}" -czf "${ARCHIVE}" .
+          fi
+
+          ls -lh "${ARCHIVE}"
+
+      - name: Upload packaged archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.product }}-${{ matrix.runtime }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Assemble Checksums & Publish GitHub Release
+    needs:
+      - package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all packaged archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shopt -s nullglob
+          files=(*.tar.gz *.zip)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "No release archives found in release-assets/" >&2
+            exit 1
+          fi
+          sha256sum "${files[@]}" | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload consolidated release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_RELEASE_NAME: ${{ inputs.release_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${INPUT_TAG}"
+          fi
+
+          TITLE="${INPUT_RELEASE_NAME:-OfficeAgentStudio ${TAG}}"
+          NOTES_FILE="docs/RELEASE_NOTES_${TAG}.md"
+
+          EXTRA_ARGS=()
+          if [[ "${INPUT_PRERELEASE}" == "true" ]]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; uploading assets with --clobber."
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            if [[ -f "${NOTES_FILE}" ]]; then
+              echo "Creating release ${TAG} using ${NOTES_FILE}."
+              gh release create "${TAG}" release-assets/* \
+                --title "${TITLE}" \
+                --notes-file "${NOTES_FILE}" \
+                "${EXTRA_ARGS[@]}"
+            else
+              echo "Creating release ${TAG} with auto-generated notes."
+              gh release create "${TAG}" release-assets/* \
+                --title "${TITLE}" \
+                --generate-notes \
+                "${EXTRA_ARGS[@]}"
+            fi
+          fi
