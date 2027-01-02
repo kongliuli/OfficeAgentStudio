@@ -18,17 +18,20 @@ public sealed class PptStyleResolver
     private readonly Dictionary<string, string> _colorMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly string? _majorFont;
     private readonly string? _minorFont;
+    private readonly string? _themeName;
 
     private PptStyleResolver(
         Dictionary<string, string> colorScheme,
         Dictionary<string, string> colorMap,
         string? majorFont,
-        string? minorFont)
+        string? minorFont,
+        string? themeName = null)
     {
         _colorScheme = colorScheme;
         _colorMap = colorMap;
         _majorFont = majorFont;
         _minorFont = minorFont;
+        _themeName = themeName;
     }
 
     public static PptStyleResolver FromPresentation(PresentationPart? presPart, SlidePart? slidePart = null)
@@ -39,6 +42,8 @@ public sealed class PptStyleResolver
         var colorScheme = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? majorFont = null;
         string? minorFont = null;
+        var themeName = NullIfEmpty(themePart?.Theme?.Name?.Value)
+            ?? NullIfEmpty(themePart?.Theme?.ThemeElements?.ColorScheme?.Name?.Value);
 
         var elements = themePart?.Theme?.ThemeElements;
         if (elements?.ColorScheme is { } cs)
@@ -79,14 +84,15 @@ public sealed class PptStyleResolver
             ApplyOverrideColorMap(colorMap, ovr);
         }
 
-        return new PptStyleResolver(colorScheme, colorMap, majorFont, minorFont);
+        return new PptStyleResolver(colorScheme, colorMap, majorFont, minorFont, themeName);
     }
 
     public PptThemeInfo ToThemeInfo() =>
         new(
             new Dictionary<string, string>(_colorScheme, StringComparer.OrdinalIgnoreCase),
             _majorFont,
-            _minorFont);
+            _minorFont,
+            _themeName);
 
     public string? ResolveColor(OpenXmlElement? container)
     {

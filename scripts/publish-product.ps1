@@ -42,7 +42,7 @@ $catalog = @{
         DefaultOutDir  = 'publish/ppt-agent'
         DefaultPort    = 5184
         McpRoute       = '/mcp/ppt'
-        BuiltinSkills  = @('ppt-deck-builder', 'ppt-polish-and-audit')
+        BuiltinSkills  = @('ppt-deck-builder', 'ppt-polish-and-audit', 'ppt-outline-to-deck')
     }
 }
 

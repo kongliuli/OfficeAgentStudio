@@ -34,6 +34,7 @@
 
       <div class="topbar-right">
         <input id="file-upload-input" type="file" accept=".pptx" hidden />
+        <button id="btn-ppt-outline-open" class="ghost-btn" type="button" data-i18n="ppt.outline.btn" data-i18n-title="ppt.outline.btnTitle">大纲生成</button>
         <button id="btn-ppt-present-top" class="wb-primary-pill" type="button" data-i18n="ppt.present" data-i18n-title="ppt.presentTitle">演示预览</button>
         <button id="btn-upload" class="ghost-btn" type="button" data-i18n="topbar.import" data-i18n-title="topbar.import.title">导入</button>
         <button id="btn-export-ppt-top" class="ghost-btn" type="button" data-i18n="app.ppt.export">导出演示</button>
@@ -295,6 +296,74 @@
         <summary data-i18n="settings.devSummary">高级：系统活动记录（仅排查问题时使用）</summary>
         <div id="trace-list" class="trace-list"></div>
       </details>
+    </div>
+  </div>
+
+  <!-- Outline / Long-Doc to Deck Modal -->
+  <div id="ppt-outline-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ppt-outline-modal-title">
+    <div class="modal-card ppt-outline-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="ppt-outline-modal-title" class="modal-title" data-i18n="ppt.outline.modalTitle">长文档 / 大纲一键生成整套演示文稿</h2>
+          <p class="modal-sub" data-i18n="ppt.outline.modalSub">粘贴 Markdown 大纲或长文本，自动拆分封面、目录、指标卡片、双栏对比、表格与总结页，并自动生成演讲者备注</p>
+        </div>
+        <button id="btn-close-outline-modal" class="icon-close" type="button" data-i18n-title="common.close">✕</button>
+      </div>
+
+      <div class="ppt-outline-form">
+        <div class="ppt-outline-row-head">
+          <label class="field-label" for="ppt-outline-source" data-i18n="ppt.outline.sourceLabel">大纲或长文档内容</label>
+          <button id="btn-outline-fill-sample" class="soft-btn" type="button" data-i18n="ppt.outline.fillSample">填入示例大纲</button>
+        </div>
+        <textarea
+          id="ppt-outline-source"
+          class="ppt-outline-textarea"
+          rows="10"
+          data-i18n-placeholder="ppt.outline.sourcePh"
+          placeholder="# 汇报主标题..."
+        ></textarea>
+
+        <div class="ppt-outline-controls">
+          <label class="field-group ppt-outline-theme-group">
+            <span class="field-label" data-i18n="ppt.outline.themeLabel">母版主题风格</span>
+            <select id="ppt-outline-theme" class="soft-select">
+              <option value="executive-blue" data-i18n="ppt.theme.preset.executive-blue">商务蓝</option>
+              <option value="tech-cyber" data-i18n="ppt.theme.preset.tech-cyber">科技极光</option>
+              <option value="emerald-finance" data-i18n="ppt.theme.preset.emerald-finance">金融翠绿</option>
+              <option value="academic-serif" data-i18n="ppt.theme.preset.academic-serif">学术典雅</option>
+              <option value="warm-amber" data-i18n="ppt.theme.preset.warm-amber">暖阳琥珀</option>
+              <option value="midnight-dark" data-i18n="ppt.theme.preset.midnight-dark">深邃暗夜</option>
+            </select>
+          </label>
+
+          <div class="ppt-outline-checks">
+            <label class="ppt-outline-check">
+              <input id="ppt-outline-agenda" type="checkbox" checked />
+              <span data-i18n="ppt.outline.optAgenda">自动生成目录页</span>
+            </label>
+            <label class="ppt-outline-check">
+              <input id="ppt-outline-summary" type="checkbox" checked />
+              <span data-i18n="ppt.outline.optSummary">自动生成总结与行动页</span>
+            </label>
+            <label class="ppt-outline-check">
+              <input id="ppt-outline-notes" type="checkbox" checked />
+              <span data-i18n="ppt.outline.optNotes">自动填充演讲者备注</span>
+            </label>
+            <label class="ppt-outline-check">
+              <input id="ppt-outline-replace" type="checkbox" checked />
+              <span data-i18n="ppt.outline.optReplace">替换当前演示文稿页面</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <span id="ppt-outline-status" class="cfg-status"></span>
+        <div class="modal-footer-btns">
+          <button id="btn-cancel-outline-modal" class="soft-btn" type="button" data-i18n="common.cancel">取消</button>
+          <button id="btn-submit-outline" class="primary-btn" type="button" data-i18n="ppt.outline.generateBtn">一键生成整套演示文稿</button>
+        </div>
+      </div>
     </div>
   </div>
 

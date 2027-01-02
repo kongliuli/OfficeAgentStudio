@@ -704,3 +704,408 @@
   min-width: 48px;
   text-align: center;
 }
+
+/* v3.0 Master Bar: One-Click Theme Skin Picker */
+.ppt-master-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ppt-master-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ppt-theme-skin-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ppt-theme-skin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  background: #ffffff;
+  color: var(--text-main);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.ppt-theme-skin-btn:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.ppt-theme-skin-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft, #eff6ff);
+  color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+}
+
+.ppt-theme-skin-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ppt-skin-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  display: inline-block;
+}
+
+.theme-skin-executive-blue .dot-bg { background: #ffffff; }
+.theme-skin-executive-blue .dot-a1 { background: #2563eb; }
+.theme-skin-executive-blue .dot-a2 { background: #0ea5e9; }
+
+.theme-skin-tech-cyber .dot-bg { background: #f8fafc; }
+.theme-skin-tech-cyber .dot-a1 { background: #4f46e5; }
+.theme-skin-tech-cyber .dot-a2 { background: #06b6d4; }
+
+.theme-skin-emerald-finance .dot-bg { background: #ffffff; }
+.theme-skin-emerald-finance .dot-a1 { background: #059669; }
+.theme-skin-emerald-finance .dot-a2 { background: #10b981; }
+
+.theme-skin-academic-serif .dot-bg { background: #fdfbf7; }
+.theme-skin-academic-serif .dot-a1 { background: #7f1d1d; }
+.theme-skin-academic-serif .dot-a2 { background: #1e3a8a; }
+
+.theme-skin-warm-amber .dot-bg { background: #fffdf7; }
+.theme-skin-warm-amber .dot-a1 { background: #d97706; }
+.theme-skin-warm-amber .dot-a2 { background: #ea580c; }
+
+.theme-skin-midnight-dark .dot-bg { background: #0f172a; }
+.theme-skin-midnight-dark .dot-a1 { background: #38bdf8; }
+.theme-skin-midnight-dark .dot-a2 { background: #818cf8; }
+
+/* v3.0 Speaker / Presenter Console Mode */
+.ppt-present-overlay {
+  padding: 16px 20px;
+  gap: 0;
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+.ppt-pres-workspace {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 360px;
+  gap: 16px;
+}
+
+.ppt-present-overlay.is-audience .ppt-pres-workspace {
+  grid-template-columns: 1fr;
+}
+
+.ppt-pres-primary {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  gap: 12px;
+}
+
+.ppt-pres-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  flex-shrink: 0;
+}
+
+.ppt-pres-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ppt-pres-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+.ppt-pres-slide-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ppt-pres-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ppt-present-stage {
+  aspect-ratio: 16 / 9;
+  width: min(100%, 1180px);
+  max-height: 100%;
+  background: #ffffff;
+}
+
+.ppt-present-bar {
+  position: static;
+  transform: none;
+  align-self: center;
+  flex-shrink: 0;
+}
+
+.ppt-pres-shortcuts {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-left: 6px;
+}
+
+.ppt-pres-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ppt-pres-card {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 12px;
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ppt-pres-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ppt-pres-card-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.ppt-pres-timers-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ppt-pres-timer-box {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ppt-pres-timer-label {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.ppt-pres-timer-val {
+  font-size: 20px;
+  font-weight: 800;
+  color: #38bdf8;
+  letter-spacing: 0.04em;
+}
+
+.ppt-pres-timer-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ppt-pres-next-stage-wrap {
+  width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.ppt-pres-next-stage {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.ppt-pres-next-title {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ppt-pres-end-card {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: #94a3b8;
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+}
+
+.ppt-pres-notes-card {
+  flex: 1;
+  min-height: 0;
+}
+
+.ppt-pres-notes-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ppt-pres-mini-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.ppt-pres-notes-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: #f1f5f9;
+  background: rgba(15, 23, 42, 0.55);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.ppt-pres-notes-textarea {
+  flex: 1;
+  min-height: 120px;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  font-family: inherit;
+  line-height: 1.6;
+}
+
+.ppt-notes-sz-sm { font-size: 13px; }
+.ppt-notes-sz-md { font-size: 16px; }
+.ppt-notes-sz-lg { font-size: 20px; }
+.ppt-notes-sz-xl { font-size: 24px; }
+
+.ppt-pres-blackout {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  background: #000000;
+  color: rgba(255, 255, 255, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* v3.0 Outline / Long-Doc to Deck Modal */
+.ppt-outline-modal-card {
+  width: min(720px, 94vw);
+}
+
+.ppt-outline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ppt-outline-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ppt-outline-textarea {
+  width: 100%;
+  min-height: 210px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  line-height: 1.5;
+  color: var(--text-main);
+  background: var(--bg-subtle);
+  resize: vertical;
+}
+
+.ppt-outline-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: #ffffff;
+}
+
+.ppt-outline-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ppt-outline-theme-group {
+  min-width: 180px;
+}
+
+.ppt-outline-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.ppt-outline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-main);
+  cursor: pointer;
+}

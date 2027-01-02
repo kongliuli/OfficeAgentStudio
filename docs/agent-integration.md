@@ -1,6 +1,6 @@
 # Office Agent Studio (`v2.1.0`) — 真实 Agent 接入与实战验收指南
 
-## 0. 四产品独立端点与工具总览（共 48 个 MCP 工具 / 13 套 Skills）
+## 0. 四产品独立端点与工具总览（共 50 个 MCP 工具 / 14 套 Skills）
 
 `OfficeAgentStudio` 面向 **4 款独立产品**（`ExcelAgent`、`WordAgent`、`PdfAgent`、`PptAgent`）提供严格隔离的 MCP 端点与 `--stdio` 代理，共享统一后端核心（`Studio.Core`）与前端核心（`Studio.Web.Core`）：
 
@@ -9,8 +9,8 @@
 | **ExcelAgent** | `5181` | `/mcp/excel` | **16** | 4 共享 + 2 Skills + 10 Excel（含 `excel_write_table`、`excel_transform_range`、多光标聚焦） |
 | **WordAgent** | `5182` | `/mcp/word` | **17** | 4 共享 + 2 Skills + 11 Word（`WordDeepEngine`：`word_format_blocks`、`word_manage_table`、`word_manage_sections`、`word_insert_media`） |
 | **PdfAgent** | `5183` | `/mcp/pdf` | **16** | 4 共享 + 2 Skills + 10 PDF（PDFsharp 物理烘焙导出、页面管理/脱敏、AcroForm、XY-Cut 表格提取、视觉读页） |
-| **PptAgent** | `5184` | `/mcp/ppt` | **17** | 4 共享 + 2 Skills + 11 PPT（母版建页、形状/媒体管理、表格与原生 OOXML 图表） |
-| **Studio.Host**（当前 `main` 统一宿主） | `5180` | `/mcp` 与 `/mcp/{kind}` | **48** | 在四产品独立宿主合入前，提供全部 4 个隔离端点及全量兼容入口 `/mcp` |
+| **PptAgent** | `5184` | `/mcp/ppt` | **19** | 4 共享 + 2 Skills + 13 PPT（母版建页、形状/媒体、表格与原生 OOXML 图表、母版一键换肤 `ppt_manage_theme`、长文档/大纲成稿 `ppt_generate_deck_from_outline`） |
+| **Studio.Host**（当前 `main` 统一宿主） | `5180` | `/mcp` 与 `/mcp/{kind}` | **50** | 在四产品独立宿主合入前，提供全部 4 个隔离端点及全量兼容入口 `/mcp` |
 
 > **端口说明**：下述示例使用 `<REPO_ROOT>` 表示本地仓库根目录（禁止写死个人盘符路径）。若运行当前 `main` 分支的 `Studio.Host`，将端口统一设为 `5180`；若运行已拆分的独立产品宿主，分别对应 `5181`（Excel）、`5182`（Word）、`5183`（PDF）、`5184`（PPT）。
 
@@ -144,8 +144,8 @@ Stdio 代理示例（以独立发布的 `WordAgent` 为例）：
 
 ## 4. 真实 Agent 高频单文档实战验收清单
 
-1. **Agent Skills 渐进式披露（13 套）**：
-   - 调用 `skill_list` 确认返回 **13** 套可用 Skill（7 套内置：`excel-sheet-organizer`、`word-contract-redline`、`word-report-formatter`、`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`；6 套外部挂载社区 Skill：`xlsx`、`docx`、`pptx`、`pdf`、`doc-coauthoring`、`invoice-organizer`）。
+1. **Agent Skills 渐进式披露（14 套）**：
+   - 调用 `skill_list` 确认返回 **14** 套可用 Skill（8 套内置：`excel-sheet-organizer`、`word-contract-redline`、`word-report-formatter`、`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`、`ppt-outline-to-deck`；6 套外部挂载社区 Skill：`xlsx`、`docx`、`pptx`、`pdf`、`doc-coauthoring`、`invoice-organizer`）。
    - 调用 `skill_load` 加载正文与引用文档（如 `pdf` 的 `references/FORMS.md`），或在右侧 4-Tab 面板的 Skills 标签 / 对话输入框输入 `/excel-sheet-organizer`、`/word-contract-redline` 显式激活。
 2. **Excel 报表清洗、多光标与公式自愈（`ExcelAgent` / `/mcp/excel`，16 工具）**：
    - 导入 `.xlsx`，验证 `WorkbookComplexityGuard` 状态与只读保护。
@@ -158,8 +158,9 @@ Stdio 代理示例（以独立发布的 `WordAgent` 为例）：
 4. **PDF 财报阅读、物理写回与脱敏（`PdfAgent` / `/mcp/pdf`，16 工具）**：
    - 打开 `.pdf`，确认懒渲染、可选中文本层与书签大纲。
    - 调用 `pdf_inspect_structure` → `pdf_read_pages` / `pdf_extract_tables` → `pdf_annotate_and_highlight`，以及 `pdf_inspect_forms`、`pdf_export_baked`、`pdf_manage_pages`（`redact` / 覆写触发 SEP-2322 审批）。
-5. **PPT 深度编辑与原生图表（`PptAgent` / `/mcp/ppt`，17 工具）**：
+5. **PPT 深度编辑、母版换肤、演讲者模式与大纲成稿（`PptAgent` / `/mcp/ppt`，19 工具）**：
    - 打开 `.pptx`，调用 `ppt_create_slide`、`ppt_manage_shapes`、`ppt_manage_media`、`ppt_manage_tables_and_charts`，验证样式继承、递归 `GroupShape` 编辑与原生 OOXML 图表写入；删除形状或 `clear_all` 触发 SEP-2322 审批。
+   - 调用 `ppt_manage_theme`（或 `GET/POST /api/ppt/theme`）一键切换 6 套内置主题皮肤或自定义配色/字体，验证真实 OpenXML `ThemePart` 持久化与整套换肤；调用 `ppt_generate_deck_from_outline`（或 `POST /api/ppt/generate-from-outline` / `ppt-outline-to-deck` Skill）将 Markdown/长文档一键生成多版式整套演示文稿；在前端验证演讲者模式（全屏、计时器、下一页预览、备注提词器与即时编辑写回）。
 
 ---
 

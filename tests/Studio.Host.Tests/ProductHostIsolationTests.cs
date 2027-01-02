@@ -44,10 +44,11 @@ public sealed class ProductHostIsolationTests
         Assert.Equal(4, profiles.Select(p => p.EnvUrlKey).Distinct(StringComparer.OrdinalIgnoreCase).Count());
 
         var allSkills = profiles.SelectMany(p => p.BuiltinSkillNames).ToList();
-        Assert.Equal(7, allSkills.Count);
-        Assert.Equal(7, allSkills.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(8, allSkills.Count);
+        Assert.Equal(8, allSkills.Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.Contains("word-contract-redline", ProductHostProfile.Word.BuiltinSkillNames);
         Assert.Contains("word-report-formatter", ProductHostProfile.Word.BuiltinSkillNames);
+        Assert.Contains("ppt-outline-to-deck", ProductHostProfile.Ppt.BuiltinSkillNames);
     }
 
     [Fact]
@@ -272,11 +273,11 @@ public sealed class ProductHostIsolationTests
             }
         }
 
-        var expectedAll48 = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetToolsForKinds(null)
+        var expectedAll50 = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetToolsForKinds(null)
             .Select(t => t?["name"]?.GetValue<string>()!)
             .ToHashSet(StringComparer.Ordinal);
-        Assert.Equal(48, expectedAll48.Count);
-        Assert.Equal(expectedAll48, unionTools);
+        Assert.Equal(50, expectedAll50.Count);
+        Assert.Equal(expectedAll50, unionTools);
     }
 
     [Fact]

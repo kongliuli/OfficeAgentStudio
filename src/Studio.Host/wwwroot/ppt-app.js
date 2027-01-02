@@ -5,6 +5,19 @@ import { createStandaloneWorkbench, escapeHtml } from './workbench-shell.js?v=2.
 import { t } from './i18n.js?v=2.1.1';
 
 const pptHost = document.getElementById('ppt-app');
+const btnOutlineOpen = document.getElementById('btn-ppt-outline-open');
+const outlineModal = document.getElementById('ppt-outline-modal');
+const btnCloseOutlineModal = document.getElementById('btn-close-outline-modal');
+const btnCancelOutlineModal = document.getElementById('btn-cancel-outline-modal');
+const btnFillSampleOutline = document.getElementById('btn-outline-fill-sample');
+const btnSubmitOutline = document.getElementById('btn-submit-outline');
+const outlineSourceEl = document.getElementById('ppt-outline-source');
+const outlineThemeEl = document.getElementById('ppt-outline-theme');
+const outlineAgendaEl = document.getElementById('ppt-outline-agenda');
+const outlineSummaryEl = document.getElementById('ppt-outline-summary');
+const outlineNotesEl = document.getElementById('ppt-outline-notes');
+const outlineReplaceEl = document.getElementById('ppt-outline-replace');
+const outlineStatusEl = document.getElementById('ppt-outline-status');
 const btnPresentTop = document.getElementById('btn-ppt-present-top');
 const btnExportPptTop = document.getElementById('btn-export-ppt-top');
 const auditBadgeEl = document.getElementById('ppt-audit-badge');
@@ -162,6 +175,124 @@ pptViewer = new PptDeckViewer({
 
 btnPresentTop?.addEventListener('click', () => {
   pptViewer?.openPresentationMode();
+});
+
+const SAMPLE_OUTLINE_ZH = `# 2027 智办 AI 演示产品战略汇报
+从单点辅助到全链路智能演示工作台
+
+## 核心业务指标
+- 年度营收目标: 2.4亿 (同比 +42%)
+- 企业活跃客户: 3,800家 (+65%)
+- 演示制作提效: 4.5x (平均 8 分钟成稿)
+- 客户留存率: 94.2% (行业领先)
+
+## 传统方式 vs 智办演示 v3.0
+### 传统手工制作
+- 逐页调整排版与对齐耗时严重
+- 换肤需要手工修改每个色块和字体
+- 演讲备注与排练计时工具割裂
+### 智办演示 v3.0
+- 长文档/大纲一键生成多版式整套文稿
+- OpenXML 母版主题一键实时换肤落盘
+- 内置演讲者模式与提词计时闭环
+
+## 季度里程碑规划
+| 季度 | 核心交付 | 目标指标 |
+| --- | --- | --- |
+| Q1 | 演讲者模式与提词控制台 | 全屏 0 故障 |
+| Q2 | 母版主题引擎与多套商业皮肤 | 6+ 内置主题 |
+| Q3 | 长文档一键成稿技能链路 | 5 秒内生成 |
+
+## 下一步行动计划
+- 完成全部核心企业试点客户灰度上线与反馈收集
+- 持续扩充行业专属母版与数据图表自动化模板
+- 建立端到端版式审计自动修复与质量评分基线`;
+
+function openOutlineModal() {
+  if (!outlineModal) return;
+  if (outlineStatusEl) outlineStatusEl.textContent = '';
+  outlineModal.classList.add('open');
+  outlineSourceEl?.focus();
+}
+
+function closeOutlineModal() {
+  outlineModal?.classList.remove('open');
+}
+
+btnOutlineOpen?.addEventListener('click', openOutlineModal);
+btnCloseOutlineModal?.addEventListener('click', closeOutlineModal);
+btnCancelOutlineModal?.addEventListener('click', closeOutlineModal);
+outlineModal?.addEventListener('click', (e) => {
+  if (e.target === outlineModal) closeOutlineModal();
+});
+
+btnFillSampleOutline?.addEventListener('click', () => {
+  if (outlineSourceEl) {
+    outlineSourceEl.value = SAMPLE_OUTLINE_ZH;
+    outlineSourceEl.focus();
+  }
+});
+
+btnSubmitOutline?.addEventListener('click', async () => {
+  const sourceText = outlineSourceEl?.value?.trim() ?? '';
+  if (!sourceText) {
+    if (outlineStatusEl) outlineStatusEl.textContent = t('ppt.outline.emptyError');
+    wb.showToast(t('ppt.outline.emptyError'), 'warn');
+    return;
+  }
+
+  const st = wb.getState();
+  const themePresetId = outlineThemeEl?.value || 'executive-blue';
+  if (btnSubmitOutline) btnSubmitOutline.disabled = true;
+  if (outlineStatusEl) outlineStatusEl.textContent = t('ppt.outline.generating');
+
+  try {
+    const res = await fetch('/api/ppt/generate-from-outline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: st.workspaceId,
+        branchId: st.branchId,
+        documentId: st.documentId,
+        sourceText,
+        themePresetId,
+        includeAgenda: Boolean(outlineAgendaEl?.checked ?? true),
+        includeSummary: Boolean(outlineSummaryEl?.checked ?? true),
+        generateNotes: Boolean(outlineNotesEl?.checked ?? true),
+        replaceExisting: Boolean(outlineReplaceEl?.checked ?? true),
+        author: 'human:studio'
+      })
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      const errMsg = payload?.error || `HTTP ${res.status}`;
+      if (outlineStatusEl) outlineStatusEl.textContent = errMsg;
+      wb.showToast(t('wb.toast.failed', { error: errMsg }), 'error');
+      return;
+    }
+
+    if (payload.track?.projection && pptViewer) {
+      pptViewer.activeSlideNumber = 1;
+      pptViewer.selectedShapeId = null;
+      pptViewer.selectedMasterPalette = payload.result?.appliedThemeId || themePresetId;
+      pptViewer.render(payload.track.projection);
+    }
+
+    const themeLabel = t(`ppt.theme.preset.${payload.result?.appliedThemeId || themePresetId}`);
+    wb.showToast(t('ppt.outline.success', {
+      title: payload.result?.deckTitle || st.documentId,
+      count: payload.result?.generatedSlideCount ?? payload.result?.slideCount ?? 0,
+      theme: themeLabel
+    }), 'success');
+    wb.appendTrace('ppt.generate_from_outline', payload.result);
+    closeOutlineModal();
+    await fetchAndSyncServerAudit();
+    await wb.refreshTimeline();
+  } catch (err) {
+    wb.showToast(t('wb.toast.failed', { error: err?.message || 'network' }), 'error');
+  } finally {
+    if (btnSubmitOutline) btnSubmitOutline.disabled = false;
+  }
 });
 
 btnExportPptTop?.addEventListener('click', () => {
