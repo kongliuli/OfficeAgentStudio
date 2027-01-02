@@ -135,7 +135,7 @@ public sealed class PptEngineTests : IDisposable
         Assert.Contains("skill_list", pptNames);
 
         Assert.Equal(27, registry.GetToolsForKinds(["pdf", "ppt"]).Count);
-        Assert.Equal(48, registry.GetToolsForKinds(null).Count);
+        Assert.Equal(51, registry.GetToolsForKinds(null).Count);
 
         var dataDir = Path.Combine(_tempRoot, "ppt-data");
         var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(dataDir, "hot.db"));

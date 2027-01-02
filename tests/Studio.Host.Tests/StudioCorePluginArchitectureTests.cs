@@ -134,14 +134,14 @@ public sealed class StudioCorePluginArchitectureTests : IDisposable
         using var sp = services.BuildServiceProvider();
         var registry = sp.GetRequiredService<McpToolRegistry>();
 
-        Assert.Equal(48, registry.GetToolsForKinds(null).Count);
-        Assert.Equal(48, registry.GetToolsForKinds([]).Count);
-        Assert.Equal(48, registry.GetToolsForKinds(["all"]).Count);
+        Assert.Equal(51, registry.GetToolsForKinds(null).Count);
+        Assert.Equal(51, registry.GetToolsForKinds([]).Count);
+        Assert.Equal(51, registry.GetToolsForKinds(["all"]).Count);
 
         var suites = registry.GetRegisteredSuiteKinds().OrderBy(s => s, StringComparer.Ordinal).ToArray();
         Assert.Equal(["excel", "pdf", "ppt", "word"], suites);
 
-        Assert.Equal(16, registry.GetToolsForKinds(["excel"]).Count);
+        Assert.Equal(19, registry.GetToolsForKinds(["excel"]).Count);
         Assert.Equal(17, registry.GetToolsForKinds(["word"]).Count);
         Assert.Equal(16, registry.GetToolsForKinds(["pdf"]).Count);
         Assert.Equal(17, registry.GetToolsForKinds(["ppt"]).Count);
@@ -185,15 +185,15 @@ public sealed class StudioCorePluginArchitectureTests : IDisposable
         var executor = sp.GetRequiredService<StudioMcpToolExecutor>();
 
         var allSkills = catalog.ListSkills(null, includeDisabled: true);
-        Assert.Equal(13, allSkills.Count);
-        Assert.Equal(7, allSkills.Count(s => s.Source == "builtin"));
+        Assert.Equal(14, allSkills.Count);
+        Assert.Equal(8, allSkills.Count(s => s.Source == "builtin"));
         Assert.Equal(6, allSkills.Count(s => s.Source == "external"));
 
         var listRes = await executor.ExecuteToolDirectAsync("skill_list", new JsonObject());
         Assert.NotEqual(true, listRes.IsError);
         var listJson = Assert.IsType<TextContentBlock>(listRes.Content[0]).Text;
         using var doc = JsonDocument.Parse(listJson);
-        Assert.Equal(13, doc.RootElement.GetProperty("count").GetInt32());
+        Assert.Equal(14, doc.RootElement.GetProperty("count").GetInt32());
 
         var firstSkillName = allSkills[0].Metadata.Name;
         var loadRes = await executor.ExecuteToolDirectAsync("skill_load", new JsonObject

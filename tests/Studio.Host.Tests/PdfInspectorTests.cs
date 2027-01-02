@@ -157,7 +157,7 @@ public sealed class PdfInspectorTests : IDisposable
         Assert.DoesNotContain("pdf_read_pages", wordNames);
 
         var excelOnly = registry.GetToolsForKinds(["xlsx"]);
-        Assert.Equal(16, excelOnly.Count);
+        Assert.Equal(19, excelOnly.Count);
         var excelNames = excelOnly.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("excel_apply_edits", excelNames);
         Assert.Contains("skill_list", excelNames);
@@ -165,15 +165,15 @@ public sealed class PdfInspectorTests : IDisposable
         Assert.DoesNotContain("pdf_read_pages", excelNames);
 
         var pdfAndExcel = registry.GetToolsForKinds(["pdf", "excel"]);
-        Assert.Equal(26, pdfAndExcel.Count);
+        Assert.Equal(29, pdfAndExcel.Count);
         var splitNames = pdfAndExcel.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("pdf_read_pages", splitNames);
         Assert.Contains("excel_apply_edits", splitNames);
         Assert.DoesNotContain("word_propose_edit", splitNames);
 
-        Assert.Equal(48, registry.GetToolsForKinds(null).Count);
-        Assert.Equal(48, registry.GetToolsForKinds([]).Count);
-        Assert.Equal(48, registry.GetToolsForKinds(["all"]).Count);
+        Assert.Equal(51, registry.GetToolsForKinds(null).Count);
+        Assert.Equal(51, registry.GetToolsForKinds([]).Count);
+        Assert.Equal(51, registry.GetToolsForKinds(["all"]).Count);
     }
 
     private static void CreateTestPdfWithHiddenText(string path)

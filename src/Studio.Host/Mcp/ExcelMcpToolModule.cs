@@ -5,12 +5,13 @@ using Studio.Core.Bridge;
 using Studio.Core.GitEngine;
 using Studio.Core.Mcp;
 using Studio.Core.Security;
+using Studio.Host.Adapters.Excel;
 using Studio.Host.Workspace;
 
 namespace Studio.Host.Mcp;
 
 /// <summary>
-/// Excel MCP tool module providing all 10 spreadsheet tools for the <c>/mcp/excel</c> suite.
+/// Excel MCP tool module providing all 13 spreadsheet tools for the <c>/mcp/excel</c> suite.
 /// </summary>
 public sealed class ExcelMcpToolModule : IMcpToolModule
 {
@@ -27,7 +28,10 @@ public sealed class ExcelMcpToolModule : IMcpToolModule
         "excel_query_and_aggregate",
         "excel_search_and_replace",
         "excel_write_table",
-        "excel_transform_range"
+        "excel_transform_range",
+        "excel_analyze_cross_sheet_refs",
+        "excel_debug_formula",
+        "excel_create_pivot_summary"
     };
 
     private readonly WorkspaceDocumentCatalog _catalog;
@@ -35,19 +39,22 @@ public sealed class ExcelMcpToolModule : IMcpToolModule
     private readonly CanvasRpcBridge _bridge;
     private readonly CanvasCursorRegistry _cursors;
     private readonly ApprovalGateService _approvalGate;
+    private readonly ExcelWorkbookAnalyzer _analyzer;
 
     public ExcelMcpToolModule(
         WorkspaceDocumentCatalog catalog,
         SqliteHotSnapshotEngine hotEngine,
         CanvasRpcBridge bridge,
         CanvasCursorRegistry cursors,
-        ApprovalGateService approvalGate)
+        ApprovalGateService approvalGate,
+        ExcelWorkbookAnalyzer? analyzer = null)
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _hotEngine = hotEngine ?? throw new ArgumentNullException(nameof(hotEngine));
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         _cursors = cursors ?? throw new ArgumentNullException(nameof(cursors));
         _approvalGate = approvalGate ?? throw new ArgumentNullException(nameof(approvalGate));
+        _analyzer = analyzer ?? new ExcelWorkbookAnalyzer();
     }
 
     public string ModuleName => "excel";
@@ -81,7 +88,7 @@ public sealed class ExcelMcpToolModule : IMcpToolModule
         var isMutatingSearch = toolName == "excel_search_and_replace" &&
                                args.TryGetProperty("dry_run", out var drProp) &&
                                drProp.ValueKind == JsonValueKind.False;
-        var requiresApprovalCheck = toolName is "excel_apply_edits" or "excel_modify_structure" or "excel_manage_visuals" or "excel_write_table" or "excel_transform_range" ||
+        var requiresApprovalCheck = toolName is "excel_apply_edits" or "excel_modify_structure" or "excel_manage_visuals" or "excel_write_table" or "excel_transform_range" or "excel_create_pivot_summary" ||
                                     isMutatingSearch;
 
         if (requiresApprovalCheck)
@@ -139,17 +146,61 @@ public sealed class ExcelMcpToolModule : IMcpToolModule
             ct);
 
         using var enrichedDoc = JsonDocument.Parse(enrichedObj.ToJsonString());
-        var rpcResult = await _bridge.InvokeAsync(workspaceId, toolName, enrichedDoc.RootElement, TimeSpan.FromSeconds(15), ct);
-        if (!rpcResult.Ok)
+        JsonNode? structuredNode = null;
+        var isBackendCapableTool = toolName is "excel_analyze_cross_sheet_refs" or "excel_debug_formula" or "excel_create_pivot_summary";
+
+        CanvasRpcResponse? rpcResult = null;
+        string? rpcError = null;
+        try
         {
-            return McpToolResultHelper.ErrorResult(rpcResult.Error ?? "Canvas execution failed.");
+            rpcResult = await _bridge.InvokeAsync(workspaceId, toolName, enrichedDoc.RootElement, TimeSpan.FromSeconds(15), ct);
+            if (!rpcResult.Ok)
+            {
+                rpcError = rpcResult.Error;
+            }
+        }
+        catch (InvalidOperationException ex) when (isBackendCapableTool)
+        {
+            rpcError = ex.Message;
         }
 
-        JsonNode? structuredNode = rpcResult.Result.HasValue
-            ? JsonNode.Parse(rpcResult.Result.Value.GetRawText())
-            : null;
+        if (rpcResult is { Ok: true })
+        {
+            structuredNode = rpcResult.Result.HasValue
+                ? JsonNode.Parse(rpcResult.Result.Value.GetRawText())
+                : null;
+        }
+        else if (isBackendCapableTool)
+        {
+            // Headless / disconnected-canvas fallback: execute directly on the persisted Univer snapshot.
+            var persistedSnapshotJson = await LoadSnapshotForBackendAsync(workspaceId, branchId, documentId, ct);
+            if (string.IsNullOrWhiteSpace(persistedSnapshotJson))
+            {
+                return McpToolResultHelper.ErrorResult(rpcError ?? $"No active canvas or persisted snapshot found for '{documentId}'.");
+            }
 
-        var isHotCommitTool = toolName is "excel_apply_edits" or "excel_modify_structure" or "excel_manage_visuals" or "excel_write_table" or "excel_transform_range" ||
+            try
+            {
+                var backendResult = ExecuteBackendAnalysisOrPivot(toolName, persistedSnapshotJson, args);
+                backendResult["execution_mode"] = "backend_snapshot";
+                structuredNode = backendResult;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or JsonException)
+            {
+                return McpToolResultHelper.ErrorResult(ex.Message);
+            }
+        }
+        else
+        {
+            return McpToolResultHelper.ErrorResult(rpcError ?? "Canvas execution failed.");
+        }
+
+        if (structuredNode is JsonObject visualResult)
+        {
+            await PushVisualEventsIfPresentAsync(workspaceId, toolName, visualResult, ct);
+        }
+
+        var isHotCommitTool = toolName is "excel_apply_edits" or "excel_modify_structure" or "excel_manage_visuals" or "excel_write_table" or "excel_transform_range" or "excel_create_pivot_summary" ||
                               isMutatingSearch;
 
         if (isHotCommitTool &&
@@ -204,11 +255,114 @@ public sealed class ExcelMcpToolModule : IMcpToolModule
         };
     }
 
+    private async Task<string?> LoadSnapshotForBackendAsync(string workspaceId, string branchId, string documentId, CancellationToken ct)
+    {
+        var headCommitId = await _hotEngine.GetBranchHeadCommitIdAsync(workspaceId, branchId, ct, documentId);
+        if (!string.IsNullOrWhiteSpace(headCommitId))
+        {
+            var restored = await _hotEngine.ReconstructStateAsync(workspaceId, headCommitId, ct);
+            if (!string.IsNullOrWhiteSpace(restored.SnapshotJson))
+            {
+                return restored.SnapshotJson;
+            }
+        }
+
+        return await _catalog.GetExcelUniverJsonAsync(documentId, ct);
+    }
+
+    private JsonObject ExecuteBackendAnalysisOrPivot(string toolName, string snapshotJson, JsonElement args)
+    {
+        if (toolName == "excel_analyze_cross_sheet_refs")
+        {
+            var sheetName = McpToolResultHelper.GetNullableString(args, "sheet_name");
+            var cellA1 = McpToolResultHelper.GetNullableString(args, "cell_a1");
+            var rangeA1 = McpToolResultHelper.GetNullableString(args, "range_a1");
+            var includeCellGraph = args.TryGetProperty("include_cell_graph", out var icg) && icg.ValueKind == JsonValueKind.True;
+            var maxEdges = args.TryGetProperty("max_edges", out var me) && me.TryGetInt32(out var mev) ? mev : 200;
+            return _analyzer.AnalyzeCrossSheetReferences(snapshotJson, sheetName, cellA1, rangeA1, includeCellGraph, maxEdges);
+        }
+
+        if (toolName == "excel_debug_formula")
+        {
+            var sheetName = McpToolResultHelper.GetNullableString(args, "sheet_name");
+            var cellA1 = McpToolResultHelper.GetNullableString(args, "cell_a1");
+            var maxDepth = args.TryGetProperty("max_depth", out var md) && md.TryGetInt32(out var mdv) ? mdv : 12;
+            return _analyzer.DebugFormulas(snapshotJson, sheetName, cellA1, maxDepth);
+        }
+
+        if (toolName == "excel_create_pivot_summary")
+        {
+            var sourceSheet = McpToolResultHelper.GetOptionalString(args, "source_sheet_name", string.Empty);
+            var rowField = McpToolResultHelper.GetOptionalString(args, "row_field", string.Empty);
+            var sourceRange = McpToolResultHelper.GetNullableString(args, "source_range_a1");
+            var targetSheet = McpToolResultHelper.GetNullableString(args, "target_sheet_name");
+            var targetStart = McpToolResultHelper.GetOptionalString(args, "target_start_a1", "A1");
+            var columnField = McpToolResultHelper.GetNullableString(args, "column_field");
+            var includeGrandRow = !args.TryGetProperty("include_grand_total_row", out var gr) || gr.ValueKind != JsonValueKind.False;
+            var includeGrandCol = !args.TryGetProperty("include_grand_total_column", out var gc) || gc.ValueKind != JsonValueKind.False;
+            var useDynamic = !args.TryGetProperty("use_dynamic_formulas", out var df) || df.ValueKind != JsonValueKind.False;
+
+            var valueFields = new List<ExcelWorkbookAnalyzer.PivotValueFieldSpec>();
+            if (args.TryGetProperty("value_fields", out var vfArr) && vfArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in vfArr.EnumerateArray())
+                {
+                    var col = McpToolResultHelper.GetOptionalString(item, "column", string.Empty);
+                    var func = McpToolResultHelper.GetOptionalString(item, "func", "sum");
+                    var label = McpToolResultHelper.GetNullableString(item, "label");
+                    if (!string.IsNullOrWhiteSpace(col))
+                    {
+                        valueFields.Add(new ExcelWorkbookAnalyzer.PivotValueFieldSpec(col, func, label));
+                    }
+                }
+            }
+
+            return _analyzer.CreatePivotSummary(
+                snapshotJson,
+                sourceSheet,
+                rowField,
+                valueFields,
+                sourceRange,
+                targetSheet,
+                targetStart,
+                columnField,
+                includeGrandRow,
+                includeGrandCol,
+                useDynamic);
+        }
+
+        throw new InvalidOperationException($"Unsupported backend Excel tool '{toolName}'.");
+    }
+
+    private async Task PushVisualEventsIfPresentAsync(string workspaceId, string toolName, JsonObject resultObj, CancellationToken ct)
+    {
+        if (resultObj["highlight_regions"] is JsonArray highlights && highlights.Count > 0)
+        {
+            await _bridge.TryPushEventAsync(workspaceId, "excel_visual_highlight", new
+            {
+                tool = toolName,
+                regions = highlights
+            }, ct);
+        }
+
+        var traceNode = resultObj["visual_trace"] ?? resultObj["focus_trace"];
+        if (traceNode is JsonObject traceObj)
+        {
+            await _bridge.TryPushEventAsync(workspaceId, "excel_formula_trace", new
+            {
+                tool = toolName,
+                trace = traceObj
+            }, ct);
+        }
+    }
+
     private static string ResolveExcelCursorAnchor(string toolName, JsonElement args)
     {
         if (McpToolResultHelper.GetNullableString(args, "anchor") is { } anchor) return anchor;
         if (McpToolResultHelper.GetNullableString(args, "range_a1") is { } rangeA1) return rangeA1;
+        if (McpToolResultHelper.GetNullableString(args, "cell_a1") is { } cellA1) return cellA1;
         if (McpToolResultHelper.GetNullableString(args, "trace_cell_a1") is { } traceCell) return traceCell;
+        if (McpToolResultHelper.GetNullableString(args, "target_start_a1") is { } targetStart) return targetStart;
         if (McpToolResultHelper.GetNullableString(args, "start_a1") is { } startA1) return startA1;
         if (args.TryGetProperty("edits", out var edits) && edits.ValueKind == JsonValueKind.Array && edits.GetArrayLength() > 0)
         {
@@ -230,7 +384,7 @@ public sealed class ExcelMcpToolModule : IMcpToolModule
     private static string InferExcelCursorPhase(string toolName, bool isMutatingSearch) =>
         toolName switch
         {
-            "excel_inspect_workbook" or "excel_read_range" or "excel_audit_formulas" or "excel_query_and_aggregate" => "reading",
+            "excel_inspect_workbook" or "excel_read_range" or "excel_audit_formulas" or "excel_query_and_aggregate" or "excel_analyze_cross_sheet_refs" or "excel_debug_formula" => "reading",
             "excel_search_and_replace" => isMutatingSearch ? "executing" : "reading",
             _ => "executing"
         };
@@ -248,6 +402,9 @@ public sealed class ExcelMcpToolModule : IMcpToolModule
             "excel_search_and_replace" => args.TryGetProperty("dry_run", out var d) && d.ValueKind == JsonValueKind.False ? "正在批量查找替换" : "正在检索匹配项",
             "excel_write_table" => "正在写入结构化数据表",
             "excel_transform_range" => $"正在执行区域转换：{McpToolResultHelper.GetOptionalString(args, "operation", "")}",
+            "excel_analyze_cross_sheet_refs" => "正在分析跨工作表引用图谱",
+            "excel_debug_formula" => McpToolResultHelper.GetNullableString(args, "cell_a1") is { } dc ? $"正在溯源调试 {dc} 公式" : "正在扫描并溯源公式错误",
+            "excel_create_pivot_summary" => $"正在生成动态透视汇总表：{McpToolResultHelper.GetOptionalString(args, "target_sheet_name", "透视汇总")}",
             _ => "正在操作表格"
         };
 
@@ -335,6 +492,13 @@ public sealed class ExcelMcpToolModule : IMcpToolModule
                 "clear_rules" => $"清除「{sheetName}」{rangeText} 格式规则",
                 _ => $"调整「{sheetName}」样式与规则"
             };
+        }
+
+        if (toolName == "excel_create_pivot_summary")
+        {
+            var srcSheet = McpToolResultHelper.GetOptionalString(args, "source_sheet_name", sheetName);
+            var targetSheet = McpToolResultHelper.GetOptionalString(args, "target_sheet_name", $"{srcSheet}_透视汇总");
+            return $"基于「{srcSheet}」生成动态透视汇总表「{targetSheet}」";
         }
 
         return $"更新「{sheetName}」内容";
@@ -795,6 +959,111 @@ public sealed class ExcelMcpToolModule : IMcpToolModule
             "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
           },
           "required": ["workspace_id", "branch_id", "document_id", "sheet_name", "range_a1", "operation"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "excel_analyze_cross_sheet_refs",
+        "title": "Analyze Cross-Sheet References and Dependency Graph",
+        "description": "Parse cross-worksheet precedents and dependents, compute sheet-level dependency graph statistics, detect broken sheet references (#REF! / missing sheets) and cross-sheet circular references, and emit visual highlight/trace metadata.",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspace_id": { "type": "string", "minLength": 1 },
+            "branch_id": { "type": "string", "minLength": 1 },
+            "document_id": { "type": "string", "minLength": 1 },
+            "sheet_name": { "type": "string", "description": "Optional worksheet filter." },
+            "cell_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*$", "description": "Optional focus cell to trace cross-sheet precedents & dependents." },
+            "range_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*(:[A-Za-z]{1,3}[1-9][0-9]*)?$" },
+            "include_cell_graph": { "type": "boolean", "default": false },
+            "max_edges": { "type": "integer", "minimum": 10, "maximum": 1000, "default": 200 },
+            "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+          },
+          "required": ["workspace_id", "branch_id", "document_id"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "excel_debug_formula",
+        "title": "Debug Formula Errors with Root-Cause Dependency Chain",
+        "description": "Trace formula errors (#REF!, #DIV/0!, #VALUE!, #NAME?, #N/A, #NUM!, circular references) backward through precedents to pinpoint root-cause cells, return ordered dependency chains, fix suggestions, and formula-trace animation steps.",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspace_id": { "type": "string", "minLength": 1 },
+            "branch_id": { "type": "string", "minLength": 1 },
+            "document_id": { "type": "string", "minLength": 1 },
+            "sheet_name": { "type": "string", "description": "Optional worksheet name; omit to scan entire workbook." },
+            "cell_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*$", "description": "Optional target cell to debug and trace." },
+            "max_depth": { "type": "integer", "minimum": 1, "maximum": 32, "default": 12 },
+            "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+          },
+          "required": ["workspace_id", "branch_id", "document_id"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "excel_create_pivot_summary",
+        "title": "Create Dynamic Formula-Backed Pivot / Summary Table",
+        "description": "Generate a structured 1D or 2D dynamic pivot/summary table from a source worksheet using native recalculable Excel formulas (SUMIFS/COUNTIFS/AVERAGEIFS/MINIFS/MAXIFS), styled headers, grand total row/column, and auto-fit column widths.",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspace_id": { "type": "string", "minLength": 1 },
+            "branch_id": { "type": "string", "minLength": 1 },
+            "document_id": { "type": "string", "minLength": 1 },
+            "source_sheet_name": { "type": "string", "minLength": 1 },
+            "source_range_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*(:[A-Za-z]{1,3}[1-9][0-9]*)?$" },
+            "target_sheet_name": { "type": "string", "minLength": 1, "maxLength": 31 },
+            "target_start_a1": { "type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]*$", "default": "A1" },
+            "row_field": { "type": "string", "minLength": 1 },
+            "column_field": { "type": "string", "minLength": 1 },
+            "value_fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "column": { "type": "string", "minLength": 1 },
+                  "func": { "type": "string", "enum": ["sum", "count", "average", "avg", "min", "max"], "default": "sum" },
+                  "label": { "type": "string", "maxLength": 64 }
+                },
+                "required": ["column"],
+                "additionalProperties": false
+              }
+            },
+            "include_grand_total_row": { "type": "boolean", "default": true },
+            "include_grand_total_column": { "type": "boolean", "default": true },
+            "use_dynamic_formulas": { "type": "boolean", "default": true },
+            "commit_message": { "type": "string", "maxLength": 200 },
+            "cursor_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "agent_name": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+          },
+          "required": ["workspace_id", "branch_id", "document_id", "source_sheet_name", "row_field", "value_fields"],
           "additionalProperties": false
         }
       }

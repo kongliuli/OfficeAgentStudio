@@ -299,7 +299,8 @@ export class UniverCanvasBridge {
     onPptRender,
     onPptFocus,
     onPdfRenderPageImage,
-    onApprovalRequested
+    onApprovalRequested,
+    onVisualEffect
   }) {
     this.workspaceId = workspaceId;
     this.univerAPI = univerAPI;
@@ -315,6 +316,7 @@ export class UniverCanvasBridge {
     this.onPptFocus = onPptFocus ?? (() => {});
     this.onPdfRenderPageImage = onPdfRenderPageImage ?? null;
     this.onApprovalRequested = onApprovalRequested ?? (() => {});
+    this.onVisualEffect = onVisualEffect ?? (() => {});
     this.ws = null;
     this.reconnectTimer = null;
     this.reconnectDelayMs = 1000;
@@ -468,6 +470,24 @@ export class UniverCanvasBridge {
       return;
     }
 
+    if (method === 'excel_visual_highlight') {
+      this.onTrace('ws.push:excel_visual_highlight', {
+        tool: params?.tool,
+        count: Array.isArray(params?.regions) ? params.regions.length : 0
+      });
+      await Promise.resolve(this.onVisualEffect({ type: 'highlight', tool: params?.tool, regions: params?.regions ?? [] }));
+      return;
+    }
+
+    if (method === 'excel_formula_trace') {
+      this.onTrace('ws.push:excel_formula_trace', {
+        tool: params?.tool,
+        target: params?.trace?.target_a1 || params?.trace?.a1
+      });
+      await Promise.resolve(this.onVisualEffect({ type: 'formula_trace', tool: params?.tool, trace: params?.trace ?? null }));
+      return;
+    }
+
     if (!rpcId) return;
 
     this.onTrace(`rpc.in:${method}`, params);
@@ -497,7 +517,8 @@ export class UniverCanvasBridge {
       method === 'excel_modify_structure' ||
       method === 'excel_manage_visuals' ||
       method === 'excel_write_table' ||
-      method === 'excel_transform_range'
+      method === 'excel_transform_range' ||
+      method === 'excel_create_pivot_summary'
     ) {
       const activeWb = this.univerAPI.getActiveWorkbook();
       if (params?.document_id && activeWb && activeWb.getId() !== params.document_id) {
@@ -528,6 +549,12 @@ export class UniverCanvasBridge {
         return this.writeTable(params);
       case 'excel_transform_range':
         return this.transformRange(params);
+      case 'excel_analyze_cross_sheet_refs':
+        return this.analyzeCrossSheetRefs(params);
+      case 'excel_debug_formula':
+        return this.debugFormula(params);
+      case 'excel_create_pivot_summary':
+        return this.createPivotSummary(params);
       case 'pdf_render_page_image':
         if (typeof this.onPdfRenderPageImage === 'function') {
           return await this.onPdfRenderPageImage(params ?? {});
@@ -1731,6 +1758,24 @@ export class UniverCanvasBridge {
     const endCol0 = start.col + headers.length - 1;
     const writtenRangeA1 = formatRangeA1(start.row, start.col, endRow0, endCol0);
 
+    const writeHighlights = [
+      {
+        sheet_name: sheet.getSheetName(),
+        range_a1: writtenRangeA1,
+        role: 'target',
+        label: `写入表格 ${writtenRangeA1}`
+      }
+    ];
+    if (summaryRowIdx0 !== null) {
+      writeHighlights.push({
+        sheet_name: sheet.getSheetName(),
+        range_a1: formatRangeA1(summaryRowIdx0, start.col, summaryRowIdx0, endCol0),
+        role: 'summary',
+        label: `汇总行 ${formatRangeA1(summaryRowIdx0, start.col, summaryRowIdx0, endCol0)}`
+      });
+    }
+    this.onVisualEffect({ type: 'highlight', tool: 'excel_write_table', regions: writeHighlights });
+
     this.onCursorChange({
       visible: true,
       cursorId: cursor_id,
@@ -1739,7 +1784,8 @@ export class UniverCanvasBridge {
       sheetName: sheet.getSheetName(),
       phase: 'executing',
       label: `写入表格 ${writtenRangeA1}（${rows.length} 行）`,
-      anchor: writtenRangeA1
+      anchor: writtenRangeA1,
+      highlights: writeHighlights
     });
 
     await this.waitForFormulaCalculation(5_000);
@@ -1924,6 +1970,854 @@ export class UniverCanvasBridge {
       range_a1,
       removed_rows: removedRows,
       filled_cells: filledCells,
+      snapshot_json: JSON.stringify(snapshot)
+    };
+  }
+
+  _buildWorkbookGraph(snapshot) {
+    const allSheets = Object.values(snapshot.sheets ?? {});
+    const sheetNames = allSheets.map((s) => s.name);
+    const canonical = new Map();
+    for (const s of allSheets) canonical.set(s.name.toLowerCase(), s.name);
+
+    const cells = new Map();
+    const formulaTokens = new Map();
+    const precedents = new Map();
+    const dependents = new Map();
+    const brokenReferences = [];
+    const refRegex = /(?:('(?:[^']|'')+'|[A-Za-z0-9_\u4e00-\u9fa5.\-]+)!)?(\$?[A-Za-z]{1,3}\$?[1-9][0-9]*(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)?)/g;
+
+    for (const s of allSheets) {
+      for (const [rKey, rowObj] of Object.entries(s.cellData ?? {})) {
+        const r = Number(rKey);
+        for (const [cKey, cell] of Object.entries(rowObj ?? {})) {
+          const c = Number(cKey);
+          const a1 = formatCellA1(r, c);
+          const key = `${s.name}!${a1}`;
+          cells.set(key, {
+            sheetName: s.name,
+            row: r,
+            col: c,
+            a1,
+            key,
+            v: cell?.v ?? null,
+            f: typeof cell?.f === 'string' ? cell.f : ''
+          });
+        }
+      }
+    }
+
+    for (const cell of cells.values()) {
+      if (!cell.f || !cell.f.trim().startsWith('=')) continue;
+      if (cell.f.toUpperCase().includes('#REF!')) {
+        brokenReferences.push({
+          sheet_name: cell.sheetName,
+          a1: cell.a1,
+          formula: cell.f,
+          missing_sheet: null,
+          reason: 'Formula contains #REF! broken reference.'
+        });
+      }
+
+      const sanitized = cell.f.replace(/"(?:[^"]|"")*"/g, '""');
+      const tokens = [];
+      const seenTok = new Set();
+      const depKeys = [];
+      const seenDep = new Set();
+      let m;
+      refRegex.lastIndex = 0;
+
+      while ((m = refRegex.exec(sanitized)) !== null) {
+        const nextCh = sanitized[m.index + m[0].length];
+        if (nextCh === '(') continue;
+        const explicitSheet = Boolean(m[1]);
+        const parsed = parseSheetPrefixedRef(m[1], m[2], cell.sheetName);
+        if (!parsed) continue;
+        const normRange = formatRangeA1(parsed.startRow, parsed.startCol, parsed.endRow, parsed.endCol);
+        const tokKey = `${parsed.sheetName}!${normRange}`;
+        if (!seenTok.has(tokKey)) {
+          seenTok.add(tokKey);
+          tokens.push({ ...parsed, explicitSheet, rangeA1: normRange });
+        }
+
+        if (explicitSheet && !canonical.has(parsed.sheetName.toLowerCase())) {
+          brokenReferences.push({
+            sheet_name: cell.sheetName,
+            a1: cell.a1,
+            formula: cell.f,
+            missing_sheet: parsed.sheetName,
+            reason: `Referenced worksheet '${parsed.sheetName}' does not exist.`
+          });
+          continue;
+        }
+
+        const targetSheet = canonical.get(parsed.sheetName.toLowerCase()) || parsed.sheetName;
+        let expanded = 0;
+        for (let r = parsed.startRow; r <= parsed.endRow && expanded < 500; r++) {
+          for (let c = parsed.startCol; c <= parsed.endCol && expanded < 500; c++) {
+            const dk = `${targetSheet}!${formatCellA1(r, c)}`;
+            if (!seenDep.has(dk)) {
+              seenDep.add(dk);
+              depKeys.push(dk);
+              if (!dependents.has(dk)) dependents.set(dk, []);
+              dependents.get(dk).push(cell.key);
+            }
+            expanded++;
+          }
+        }
+      }
+
+      formulaTokens.set(cell.key, tokens);
+      precedents.set(cell.key, depKeys);
+    }
+
+    return { sheetNames, canonical, cells, formulaTokens, precedents, dependents, brokenReferences };
+  }
+
+  _detectCycles(precedents) {
+    const cycles = [];
+    const seenSigs = new Set();
+    const state = new Map();
+    const stack = [];
+
+    const dfs = (node) => {
+      state.set(node, 1);
+      stack.push(node);
+      for (const next of precedents.get(node) ?? []) {
+        const st = state.get(next) ?? 0;
+        if (st === 1) {
+          const idx = stack.indexOf(next);
+          if (idx >= 0) {
+            const cyc = [...stack.slice(idx), next];
+            const sig = [...cyc.slice(0, -1)].sort().join('|');
+            if (!seenSigs.has(sig) && cycles.length < 25) {
+              seenSigs.add(sig);
+              cycles.push(cyc);
+            }
+          }
+        } else if (st === 0 && precedents.has(next)) {
+          dfs(next);
+        }
+      }
+      stack.pop();
+      state.set(node, 2);
+    };
+
+    for (const node of precedents.keys()) {
+      if ((state.get(node) ?? 0) === 0) dfs(node);
+    }
+    return cycles;
+  }
+
+  analyzeCrossSheetRefs({
+    sheet_name = null,
+    cell_a1 = null,
+    range_a1 = null,
+    include_cell_graph = false,
+    max_edges = 200,
+    cursor_id = 'agent:primary',
+    agent_name = null,
+    color = null
+  } = {}) {
+    const workbook = this.univerAPI.getActiveWorkbook();
+    if (!workbook) throw new Error('No active workbook.');
+    const snapshot = workbook.save();
+    const graph = this._buildWorkbookGraph(snapshot);
+    const limit = Math.max(10, Math.min(1000, Number(max_edges) || 200));
+    const filterSheet = sheet_name ? (graph.canonical.get(sheet_name.toLowerCase()) || sheet_name) : null;
+    const filterBounds = range_a1 ? parseA1Range(range_a1) : null;
+
+    const perSheet = new Map(graph.sheetNames.map((n) => [n, { sheet_name: n, formula_count: 0, outbound_cross_sheet_refs: 0, inbound_cross_sheet_refs: 0, broken_ref_count: 0 }]));
+    for (const br of graph.brokenReferences) {
+      if (perSheet.has(br.sheet_name)) perSheet.get(br.sheet_name).broken_ref_count++;
+    }
+
+    const sheetEdgeMap = new Map();
+    const crossSheetLinks = [];
+    const cellGraphEdges = [];
+
+    for (const [nodeKey, tokens] of graph.formulaTokens.entries()) {
+      const cell = graph.cells.get(nodeKey);
+      if (!cell) continue;
+      if (perSheet.has(cell.sheetName)) perSheet.get(cell.sheetName).formula_count++;
+
+      for (const tok of tokens) {
+        const targetSheet = graph.canonical.get(tok.sheetName.toLowerCase()) || tok.sheetName;
+        const isCross = cell.sheetName.toLowerCase() !== targetSheet.toLowerCase();
+
+        if (include_cell_graph && cellGraphEdges.length < limit) {
+          if (!filterSheet || cell.sheetName === filterSheet || targetSheet === filterSheet) {
+            cellGraphEdges.push({ from_sheet: cell.sheetName, from_a1: cell.a1, to_sheet: targetSheet, to_range_a1: tok.rangeA1, is_cross_sheet: isCross });
+          }
+        }
+        if (!isCross) continue;
+
+        if (perSheet.has(cell.sheetName)) perSheet.get(cell.sheetName).outbound_cross_sheet_refs++;
+        if (perSheet.has(targetSheet)) perSheet.get(targetSheet).inbound_cross_sheet_refs++;
+
+        const edgeKey = `${cell.sheetName}->${targetSheet}`;
+        if (!sheetEdgeMap.has(edgeKey)) {
+          sheetEdgeMap.set(edgeKey, { from_sheet: cell.sheetName, to_sheet: targetSheet, ref_count: 0, target_exists: graph.canonical.has(tok.sheetName.toLowerCase()), sample_refs: [] });
+        }
+        const agg = sheetEdgeMap.get(edgeKey);
+        agg.ref_count++;
+        if (agg.sample_refs.length < 8) {
+          agg.sample_refs.push({ from_a1: cell.a1, to_range_a1: tok.rangeA1, formula: cell.f });
+        }
+
+        const matchesFilter =
+          (!filterSheet || cell.sheetName === filterSheet || targetSheet === filterSheet) &&
+          (!filterBounds || (cell.row >= filterBounds.startRow && cell.row <= filterBounds.endRow && cell.col >= filterBounds.startCol && cell.col <= filterBounds.endCol));
+
+        if (matchesFilter && crossSheetLinks.length < limit) {
+          crossSheetLinks.push({
+            from_sheet: cell.sheetName,
+            from_a1: cell.a1,
+            to_sheet: targetSheet,
+            to_range_a1: tok.rangeA1,
+            formula: cell.f,
+            target_sheet_exists: graph.canonical.has(tok.sheetName.toLowerCase())
+          });
+        }
+      }
+    }
+
+    const rawCycles = this._detectCycles(graph.precedents);
+    const circularReferences = rawCycles.map((cyc) => {
+      const involved = [...new Set(cyc.map((k) => k.split('!')[0]))];
+      return { path: cyc, is_cross_sheet: involved.length > 1, sheets_involved: involved };
+    });
+
+    const splitKey = (k) => {
+      const idx = k.lastIndexOf('!');
+      return idx >= 0 ? { sheet: k.slice(0, idx), a1: k.slice(idx + 1) } : { sheet: 'Sheet1', a1: k };
+    };
+
+    const collectTransitive = (startKey, adj, maxCount = 120) => {
+      const visited = new Set();
+      const queue = [...(adj.get(startKey) ?? [])];
+      const out = [];
+      while (queue.length > 0 && out.length < maxCount) {
+        const curr = queue.shift();
+        if (curr === startKey || visited.has(curr)) continue;
+        visited.add(curr);
+        out.push(curr);
+        for (const nxt of adj.get(curr) ?? []) {
+          if (!visited.has(nxt) && nxt !== startKey) queue.push(nxt);
+        }
+      }
+      return out;
+    };
+
+    let focusTrace = null;
+    const highlightRegions = [];
+
+    if (cell_a1) {
+      const focusSheet = filterSheet || workbook.getActiveSheet()?.getSheetName() || graph.sheetNames[0] || 'Sheet1';
+      const normA1 = cell_a1.trim().toUpperCase();
+      const focusKey = `${focusSheet}!${normA1}`;
+      const directPrec = graph.precedents.get(focusKey) ?? [];
+      const directDep = graph.dependents.get(focusKey) ?? [];
+      const allPrec = collectTransitive(focusKey, graph.precedents, 120);
+      const allDep = collectTransitive(focusKey, graph.dependents, 120);
+
+      const edges = [
+        ...directPrec.slice(0, 20).map((p) => {
+          const sp = splitKey(p);
+          return { from_sheet: sp.sheet, from_a1: sp.a1, to_sheet: focusSheet, to_a1: normA1, kind: 'precedent' };
+        }),
+        ...directDep.slice(0, 20).map((d) => {
+          const sd = splitKey(d);
+          return { from_sheet: focusSheet, from_a1: normA1, to_sheet: sd.sheet, to_a1: sd.a1, kind: 'dependent' };
+        })
+      ];
+
+      const crossSheetJumps = [];
+      const seenJump = new Set();
+      for (const k of [...allPrec, ...allDep]) {
+        const sp = splitKey(k);
+        if (sp.sheet.toLowerCase() === focusSheet.toLowerCase() || seenJump.has(k)) continue;
+        seenJump.add(k);
+        crossSheetJumps.push({ sheet_name: sp.sheet, a1: sp.a1, cell: k });
+      }
+
+      focusTrace = {
+        cell: focusKey,
+        sheet_name: focusSheet,
+        a1: normA1,
+        formula: graph.cells.get(focusKey)?.f || null,
+        value: graph.cells.get(focusKey)?.v ?? null,
+        direct_precedents: directPrec,
+        direct_dependents: directDep,
+        precedents: allPrec,
+        dependents: allDep,
+        cross_sheet_precedents: allPrec.filter((k) => !k.toLowerCase().startsWith(`${focusSheet.toLowerCase()}!`)),
+        cross_sheet_dependents: allDep.filter((k) => !k.toLowerCase().startsWith(`${focusSheet.toLowerCase()}!`)),
+        edges,
+        cross_sheet_jumps: crossSheetJumps.slice(0, 12)
+      };
+
+      highlightRegions.push({ sheet_name: focusSheet, range_a1: normA1, role: 'target', label: `目标 ${normA1}` });
+      for (const p of directPrec.slice(0, 12)) {
+        const sp = splitKey(p);
+        highlightRegions.push({ sheet_name: sp.sheet, range_a1: sp.a1, role: 'precedent', label: `前驱 ${p}` });
+      }
+      for (const d of directDep.slice(0, 12)) {
+        const sd = splitKey(d);
+        highlightRegions.push({ sheet_name: sd.sheet, range_a1: sd.a1, role: 'dependent', label: `后继 ${d}` });
+      }
+    } else {
+      for (const link of crossSheetLinks.slice(0, 10)) {
+        highlightRegions.push({
+          sheet_name: link.from_sheet,
+          range_a1: link.from_a1,
+          role: 'source',
+          label: `引用 → ${link.to_sheet}!${link.to_range_a1}`
+        });
+      }
+    }
+
+    if (highlightRegions.length > 0) {
+      this.onVisualEffect({ type: 'highlight', tool: 'excel_analyze_cross_sheet_refs', regions: highlightRegions });
+    }
+    if (focusTrace) {
+      this.onVisualEffect({ type: 'formula_trace', tool: 'excel_analyze_cross_sheet_refs', trace: focusTrace });
+    }
+
+    this.onCursorChange({
+      visible: true,
+      cursorId: cursor_id,
+      agentName: agent_name || undefined,
+      color: color || undefined,
+      sheetName: focusTrace?.sheet_name || filterSheet || workbook.getActiveSheet()?.getSheetName(),
+      phase: 'reading',
+      label: focusTrace ? `跨表追踪 ${focusTrace.a1}` : `跨表引用图谱（${crossSheetLinks.length} 条）`,
+      anchor: focusTrace?.a1 || range_a1 || 'A1',
+      highlights: highlightRegions,
+      formulaTrace: focusTrace
+    });
+
+    const res = {
+      status: 'ok',
+      sheet_count: graph.sheetNames.length,
+      total_formulas: graph.formulaTokens.size,
+      cross_sheet_edge_count: sheetEdgeMap.size,
+      cross_sheet_link_count: crossSheetLinks.length,
+      broken_reference_count: graph.brokenReferences.length,
+      circular_reference_count: circularReferences.length,
+      sheets: [...perSheet.values()],
+      sheet_dependency_graph: [...sheetEdgeMap.values()].sort((a, b) => b.ref_count - a.ref_count),
+      cross_sheet_links: crossSheetLinks,
+      broken_references: graph.brokenReferences,
+      circular_references: circularReferences,
+      highlight_regions: highlightRegions
+    };
+    if (focusTrace) res.focus_trace = focusTrace;
+    if (include_cell_graph) res.cell_graph_edges = cellGraphEdges;
+    return res;
+  }
+
+  debugFormula({
+    sheet_name = null,
+    cell_a1 = null,
+    max_depth = 12,
+    cursor_id = 'agent:primary',
+    agent_name = null,
+    color = null
+  } = {}) {
+    const workbook = this.univerAPI.getActiveWorkbook();
+    if (!workbook) throw new Error('No active workbook.');
+    const snapshot = workbook.save();
+    const graph = this._buildWorkbookGraph(snapshot);
+    const depthLimit = Math.max(1, Math.min(32, Number(max_depth) || 12));
+    const filterSheet = sheet_name ? (graph.canonical.get(sheet_name.toLowerCase()) || sheet_name) : null;
+
+    const rawCycles = this._detectCycles(graph.precedents);
+    const cycleNodeMap = new Map();
+    for (const cyc of rawCycles) {
+      for (const n of cyc) {
+        if (!cycleNodeMap.has(n)) cycleNodeMap.set(n, cyc);
+      }
+    }
+
+    const errorByKey = new Map();
+    for (const cell of graph.cells.values()) {
+      if (typeof cell.v === 'string' && FORMULA_ERRORS.has(cell.v.toUpperCase())) {
+        errorByKey.set(cell.key, { errorCode: cell.v.toUpperCase(), reason: `Cell evaluates to ${cell.v}.` });
+      } else if (cell.f && cell.f.toUpperCase().includes('#REF!')) {
+        errorByKey.set(cell.key, { errorCode: '#REF!', reason: 'Formula contains literal #REF! broken reference.' });
+      }
+    }
+    for (const br of graph.brokenReferences) {
+      const k = `${br.sheet_name}!${br.a1}`;
+      if (!errorByKey.has(k)) errorByKey.set(k, { errorCode: '#REF!', reason: br.reason });
+    }
+    for (const [nodeKey, cyc] of cycleNodeMap.entries()) {
+      if (!errorByKey.has(nodeKey)) {
+        errorByKey.set(nodeKey, { errorCode: 'CIRCULAR_REF', reason: `Circular reference: ${cyc.join(' -> ')}` });
+      }
+    }
+
+    const targetKeys = [];
+    if (cell_a1) {
+      const targetSheet = filterSheet || workbook.getActiveSheet()?.getSheetName() || graph.sheetNames[0] || 'Sheet1';
+      targetKeys.push(`${targetSheet}!${cell_a1.trim().toUpperCase()}`);
+    } else {
+      for (const k of [...errorByKey.keys()].sort()) {
+        if (!filterSheet || k.toLowerCase().startsWith(`${filterSheet.toLowerCase()}!`)) {
+          targetKeys.push(k);
+        }
+      }
+    }
+
+    const splitKey = (k) => {
+      const idx = k.lastIndexOf('!');
+      return idx >= 0 ? { sheet: k.slice(0, idx), a1: k.slice(idx + 1) } : { sheet: 'Sheet1', a1: k };
+    };
+
+    const reports = [];
+    const highlightRegions = [];
+    let primaryVisualTrace = null;
+
+    for (const targetKey of targetKeys.slice(0, 50)) {
+      const targetSp = splitKey(targetKey);
+      const targetCell = graph.cells.get(targetKey);
+      const errInfo = errorByKey.get(targetKey) ?? null;
+      const errorCode = errInfo ? errInfo.errorCode : 'OK';
+
+      const rootCauses = [];
+      const chainSteps = [];
+      const traceEdges = [];
+      const visited = new Set();
+
+      const walkBack = (currKey, depth) => {
+        if (depth > depthLimit || visited.has(currKey)) return;
+        visited.add(currKey);
+        const precs = graph.precedents.get(currKey) ?? [];
+        const errPrecs = precs.filter((p) => errorByKey.has(p));
+        const toExplore = errPrecs.length > 0 ? errPrecs : (depth === 0 ? precs.slice(0, 8) : []);
+
+        for (const p of toExplore) {
+          const ps = splitKey(p);
+          const cs = splitKey(currKey);
+          traceEdges.push({
+            from_sheet: ps.sheet,
+            from_a1: ps.a1,
+            to_sheet: cs.sheet,
+            to_a1: cs.a1,
+            kind: errorByKey.has(p) ? 'error_propagation' : 'precedent'
+          });
+          walkBack(p, depth + 1);
+        }
+
+        const currSp = splitKey(currKey);
+        const currCell = graph.cells.get(currKey);
+        const currErr = errorByKey.get(currKey) ?? null;
+        const isRoot = Boolean(currErr) && errPrecs.length === 0;
+        const role = currKey === targetKey
+          ? (isRoot ? 'root_cause' : (currErr ? 'error' : 'target'))
+          : (isRoot ? 'root_cause' : (currErr ? 'propagated_error' : 'precedent'));
+
+        if (isRoot) {
+          rootCauses.push({
+            sheet_name: currSp.sheet,
+            a1: currSp.a1,
+            formula: currCell?.f ?? '',
+            value: currCell?.v ?? null,
+            error_code: currErr.errorCode,
+            reason: currErr.reason
+          });
+        }
+
+        chainSteps.push({
+          step_index: chainSteps.length + 1,
+          sheet_name: currSp.sheet,
+          a1: currSp.a1,
+          cell: currKey,
+          formula: currCell?.f ?? '',
+          value: currCell?.v ?? null,
+          error_code: currErr ? currErr.errorCode : null,
+          role
+        });
+      };
+
+      walkBack(targetKey, 0);
+
+      const crossSheetJumps = [];
+      const seenJ = new Set();
+      for (const st of chainSteps) {
+        if (st.sheet_name.toLowerCase() === targetSp.sheet.toLowerCase() || seenJ.has(st.cell)) continue;
+        seenJ.add(st.cell);
+        crossSheetJumps.push({ sheet_name: st.sheet_name, a1: st.a1, cell: st.cell });
+      }
+
+      const suggestions = [];
+      if (errorCode === '#DIV/0!') {
+        suggestions.push('检查分母单元格是否为 0 或空值，或使用 IFERROR(..., 0) 防护。');
+      } else if (errorCode === '#REF!') {
+        suggestions.push('检查被引用的工作表或单元格是否已删除/重命名，修正失效引用。');
+      } else if (errorCode === '#NAME?') {
+        suggestions.push('检查函数名拼写与未加引号的文本常量。');
+      } else if (errorCode === '#VALUE!') {
+        suggestions.push('检查参与数值运算的单元格是否包含非数字文本。');
+      } else if (errorCode === '#N/A') {
+        suggestions.push('检查查找值是否存在匹配项，或使用 IFNA(..., "未匹配")。');
+      } else if (errorCode === 'CIRCULAR_REF') {
+        suggestions.push(`断开循环引用环路：${(cycleNodeMap.get(targetKey) ?? []).join(' → ')}`);
+      } else if (errorCode === 'OK') {
+        suggestions.push('当前单元格未检测到公式错误。');
+      }
+
+      const visualTrace = {
+        target_sheet: targetSp.sheet,
+        target_a1: targetSp.a1,
+        error_code: errInfo ? errorCode : null,
+        steps: chainSteps,
+        edges: traceEdges,
+        cross_sheet_jumps: crossSheetJumps
+      };
+      if (!primaryVisualTrace) primaryVisualTrace = visualTrace;
+
+      reports.push({
+        sheet_name: targetSp.sheet,
+        a1: targetSp.a1,
+        cell: targetKey,
+        formula: targetCell?.f ?? '',
+        evaluated_value: targetCell?.v ?? null,
+        has_error: Boolean(errInfo),
+        error_code: errInfo ? errorCode : null,
+        is_root_cause: rootCauses.some((rc) => rc.sheet_name === targetSp.sheet && rc.a1 === targetSp.a1),
+        root_causes: rootCauses,
+        dependency_chain: chainSteps,
+        fix_suggestions: suggestions,
+        visual_trace: visualTrace
+      });
+
+      highlightRegions.push({
+        sheet_name: targetSp.sheet,
+        range_a1: targetSp.a1,
+        role: errInfo ? 'error' : 'target',
+        label: errInfo ? `${targetSp.a1} (${errorCode})` : `检查 ${targetSp.a1}`
+      });
+    }
+
+    if (highlightRegions.length > 0) {
+      this.onVisualEffect({ type: 'highlight', tool: 'excel_debug_formula', regions: highlightRegions });
+    }
+    if (primaryVisualTrace) {
+      this.onVisualEffect({ type: 'formula_trace', tool: 'excel_debug_formula', trace: primaryVisualTrace });
+    }
+
+    this.onCursorChange({
+      visible: true,
+      cursorId: cursor_id,
+      agentName: agent_name || undefined,
+      color: color || undefined,
+      sheetName: primaryVisualTrace?.target_sheet || filterSheet || workbook.getActiveSheet()?.getSheetName(),
+      phase: errorByKey.size > 0 ? 'error' : 'reading',
+      label: primaryVisualTrace ? `公式调试 ${primaryVisualTrace.target_a1}` : `公式调试完成（${errorByKey.size} 处错误）`,
+      anchor: primaryVisualTrace?.target_a1 || cell_a1 || 'A1',
+      highlights: highlightRegions,
+      formulaTrace: primaryVisualTrace
+    });
+
+    return {
+      status: 'ok',
+      scanned_error_count: errorByKey.size,
+      circular_reference_count: rawCycles.length,
+      report_count: reports.length,
+      reports,
+      visual_trace: primaryVisualTrace,
+      highlight_regions: highlightRegions
+    };
+  }
+
+  async createPivotSummary({
+    source_sheet_name,
+    source_range_a1 = null,
+    target_sheet_name = null,
+    target_start_a1 = 'A1',
+    row_field,
+    column_field = null,
+    value_fields = [],
+    include_grand_total_row = true,
+    include_grand_total_column = true,
+    use_dynamic_formulas = true,
+    commit_message = null,
+    cursor_id = 'agent:primary',
+    agent_name = null,
+    color = null
+  }) {
+    const { workbook, sheet: srcSheet } = this.resolveSheet(source_sheet_name);
+    const actualSrcName = srcSheet.getSheetName();
+    const snap = workbook.save();
+    const srcSnap = Object.values(snap.sheets ?? {}).find((s) => s.name === actualSrcName);
+    if (!srcSnap) throw new Error(`Source worksheet '${source_sheet_name}' not found.`);
+
+    let bounds = source_range_a1 ? parseA1Range(source_range_a1) : null;
+    if (!bounds) {
+      const rKeys = Object.keys(srcSnap.cellData ?? {}).map(Number);
+      if (rKeys.length === 0) throw new Error('Source worksheet contains no data.');
+      let maxC = 0;
+      for (const rk of rKeys) {
+        for (const ck of Object.keys(srcSnap.cellData[rk] ?? {}).map(Number)) {
+          if (ck > maxC) maxC = ck;
+        }
+      }
+      bounds = { startRow: Math.min(...rKeys), endRow: Math.max(...rKeys), startCol: 0, endCol: maxC };
+    }
+
+    const width = bounds.endCol - bounds.startCol + 1;
+    const headers = [];
+    for (let i = 0; i < width; i++) {
+      const v = srcSnap.cellData?.[bounds.startRow]?.[bounds.startCol + i]?.v;
+      headers.push(v !== null && v !== undefined && String(v).trim() !== '' ? String(v).trim() : indexToColumnLetters(bounds.startCol + i));
+    }
+
+    const resolveCol = (spec) => {
+      const idx = headers.findIndex((h) => h.toLowerCase() === String(spec || '').trim().toLowerCase());
+      if (idx >= 0) return idx;
+      if (/^[A-Za-z]{1,3}$/.test(String(spec || '').trim())) {
+        const rel = columnLettersToIndex(String(spec).trim()) - bounds.startCol;
+        if (rel >= 0 && rel < headers.length) return rel;
+      }
+      return -1;
+    };
+
+    const rowIdx = resolveCol(row_field);
+    if (rowIdx < 0) throw new Error(`Row field '${row_field}' not found.`);
+    const colIdx = column_field ? resolveCol(column_field) : -1;
+    if (column_field && colIdx < 0) throw new Error(`Column field '${column_field}' not found.`);
+    if (!Array.isArray(value_fields) || value_fields.length === 0) throw new Error('value_fields is required.');
+
+    const resolvedVals = value_fields.map((vf) => {
+      const rel = resolveCol(vf.column);
+      if (rel < 0) throw new Error(`Value field '${vf.column}' not found.`);
+      const fNorm = String(vf.func || 'sum').toLowerCase();
+      const func = fNorm === 'avg' ? 'average' : (['sum', 'count', 'average', 'min', 'max'].includes(fNorm) ? fNorm : 'sum');
+      return { rel, absCol: bounds.startCol + rel, header: headers[rel], func, label: vf.label || `${headers[rel]} (${func.toUpperCase()})` };
+    });
+
+    const records = [];
+    for (let r = bounds.startRow + 1; r <= bounds.endRow; r++) {
+      const row = [];
+      let hasAny = false;
+      for (let i = 0; i < width; i++) {
+        const v = srcSnap.cellData?.[r]?.[bounds.startCol + i]?.v ?? null;
+        if (v !== null && v !== undefined && String(v).trim() !== '') hasAny = true;
+        row.push(v);
+      }
+      if (hasAny) records.push(row);
+    }
+
+    const rowKeys = [...new Set(records.map((rec) => (rec[rowIdx] === null || rec[rowIdx] === undefined || String(rec[rowIdx]).trim() === '' ? '(空白)' : String(rec[rowIdx]))))].sort();
+    const colKeys = colIdx >= 0
+      ? [...new Set(records.map((rec) => (rec[colIdx] === null || rec[colIdx] === undefined || String(rec[colIdx]).trim() === '' ? '(空白)' : String(rec[colIdx]))))].sort()
+      : [];
+
+    const outCols = [];
+    if (colIdx >= 0) {
+      for (const ck of colKeys) {
+        for (const vs of resolvedVals) {
+          outCols.push({ header: resolvedVals.length === 1 ? ck : `${ck} · ${vs.label}`, colKey: ck, vs });
+        }
+      }
+    } else {
+      for (const vs of resolvedVals) outCols.push({ header: vs.label, colKey: null, vs });
+    }
+
+    const addGrandCol = include_grand_total_column && colIdx >= 0 && outCols.length > 1 && resolvedVals.length === 1;
+    const resolvedTargetName = (target_sheet_name || `${actualSrcName}_透视汇总`).slice(0, 31);
+    let targetSheet = workbook.getSheetByName(resolvedTargetName);
+    if (!targetSheet) {
+      workbook.create(resolvedTargetName, Math.max(100, rowKeys.length + 30), Math.max(26, outCols.length + 10));
+      targetSheet = workbook.getSheetByName(resolvedTargetName);
+    }
+    if (!targetSheet) throw new Error(`Failed to resolve target worksheet '${resolvedTargetName}'.`);
+    workbook.setActiveSheet(targetSheet);
+
+    const start = parseA1Start(target_start_a1 || 'A1');
+    const sheetPrefix = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(actualSrcName) ? `${actualSrcName}!` : `'${actualSrcName.replace(/'/g, "''")}'!`;
+    const rStart1 = bounds.startRow + 2;
+    const rEnd1 = Math.max(rStart1, bounds.endRow + 1);
+    const srcRowColL = indexToColumnLetters(bounds.startCol + rowIdx);
+    const srcRowRange = `${sheetPrefix}$${srcRowColL}$${rStart1}:$${srcRowColL}$${rEnd1}`;
+    const srcColRange = colIdx >= 0
+      ? `${sheetPrefix}$${indexToColumnLetters(bounds.startCol + colIdx)}$${rStart1}:$${indexToColumnLetters(bounds.startCol + colIdx)}$${rEnd1}`
+      : null;
+
+    const totalCols = 1 + outCols.length + (addGrandCol ? 1 : 0);
+    const headerTitle = colIdx >= 0 ? `${headers[rowIdx]} / ${headers[colIdx]}` : headers[rowIdx];
+
+    // Write header row
+    const h0 = targetSheet.getRange(start.row, start.col, 1, 1);
+    h0.setValue(headerTitle);
+    applyCellStyle(h0, { bold: true, fill_color: '#E2E8F0', font_color: '#0F172A', horizontal_align: 'center' });
+    for (let i = 0; i < outCols.length; i++) {
+      const hr = targetSheet.getRange(start.row, start.col + 1 + i, 1, 1);
+      hr.setValue(outCols[i].header);
+      applyCellStyle(hr, { bold: true, fill_color: '#E2E8F0', font_color: '#0F172A', horizontal_align: 'center' });
+    }
+    if (addGrandCol) {
+      const hg = targetSheet.getRange(start.row, start.col + totalCols - 1, 1, 1);
+      hg.setValue('总计');
+      applyCellStyle(hg, { bold: true, fill_color: '#E2E8F0', font_color: '#0F172A', horizontal_align: 'center' });
+    }
+
+    const rowKeyColL = indexToColumnLetters(start.col);
+    let formulaCount = 0;
+
+    const calcAgg = (rows, rel, func) => {
+      if (func === 'count') return rows.filter((r) => r[rel] !== null && r[rel] !== undefined && String(r[rel]).trim() !== '').length;
+      const nums = rows.map((r) => Number(r[rel])).filter((n) => Number.isFinite(n));
+      if (nums.length === 0) return 0;
+      if (func === 'average') return Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 1e6) / 1e6;
+      if (func === 'min') return Math.min(...nums);
+      if (func === 'max') return Math.max(...nums);
+      return Math.round(nums.reduce((a, b) => a + b, 0) * 1e6) / 1e6;
+    };
+
+    for (let rIdx = 0; rIdx < rowKeys.length; rIdx++) {
+      const rk = rowKeys[rIdx];
+      const outR = start.row + 1 + rIdx;
+      const outR1 = outR + 1;
+      const dimRange = targetSheet.getRange(outR, start.col, 1, 1);
+      dimRange.setValue(rk);
+      applyCellStyle(dimRange, { bold: true, fill_color: '#F8FAFC', font_color: '#1E293B' });
+
+      let rowSum = 0;
+      for (let cIdx = 0; cIdx < outCols.length; cIdx++) {
+        const spec = outCols[cIdx];
+        const outC = start.col + 1 + cIdx;
+        const matched = records.filter((rec) => {
+          const rv = rec[rowIdx] === null || rec[rowIdx] === undefined || String(rec[rowIdx]).trim() === '' ? '(空白)' : String(rec[rowIdx]);
+          if (rv !== rk) return false;
+          if (spec.colKey === null) return true;
+          const cv = rec[colIdx] === null || rec[colIdx] === undefined || String(rec[colIdx]).trim() === '' ? '(空白)' : String(rec[colIdx]);
+          return cv === spec.colKey;
+        });
+        const val = calcAgg(matched, spec.vs.rel, spec.vs.func);
+        rowSum += val;
+
+        const cellRange = targetSheet.getRange(outR, outC, 1, 1);
+        if (use_dynamic_formulas && typeof cellRange.setFormula === 'function') {
+          const vColL = indexToColumnLetters(spec.vs.absCol);
+          const vRange = `${sheetPrefix}$${vColL}$${rStart1}:$${vColL}$${rEnd1}`;
+          const rowCrit = `$${rowKeyColL}${outR1}`;
+          const colCrit = spec.colKey !== null
+            ? (resolvedVals.length === 1 ? `${indexToColumnLetters(outC)}$${start.row + 1}` : `"${spec.colKey.replace(/"/g, '""')}"`)
+            : null;
+          let formula;
+          if (spec.vs.func === 'count') {
+            formula = colCrit ? `=COUNTIFS(${srcRowRange},${rowCrit},${srcColRange},${colCrit})` : `=COUNTIFS(${srcRowRange},${rowCrit})`;
+          } else if (spec.vs.func === 'average') {
+            formula = colCrit ? `=IFERROR(AVERAGEIFS(${vRange},${srcRowRange},${rowCrit},${srcColRange},${colCrit}),0)` : `=IFERROR(AVERAGEIFS(${vRange},${srcRowRange},${rowCrit}),0)`;
+          } else if (spec.vs.func === 'min') {
+            formula = colCrit ? `=MINIFS(${vRange},${srcRowRange},${rowCrit},${srcColRange},${colCrit})` : `=MINIFS(${vRange},${srcRowRange},${rowCrit})`;
+          } else if (spec.vs.func === 'max') {
+            formula = colCrit ? `=MAXIFS(${vRange},${srcRowRange},${rowCrit},${srcColRange},${colCrit})` : `=MAXIFS(${vRange},${srcRowRange},${rowCrit})`;
+          } else {
+            formula = colCrit ? `=SUMIFS(${vRange},${srcRowRange},${rowCrit},${srcColRange},${colCrit})` : `=SUMIFS(${vRange},${srcRowRange},${rowCrit})`;
+          }
+          cellRange.setFormula(formula);
+          formulaCount++;
+        } else {
+          cellRange.setValue(val);
+        }
+        applyCellStyle(cellRange, { number_format: '#,##0.##' });
+      }
+
+      if (addGrandCol) {
+        const gtRange = targetSheet.getRange(outR, start.col + totalCols - 1, 1, 1);
+        if (use_dynamic_formulas && typeof gtRange.setFormula === 'function') {
+          gtRange.setFormula(`=SUM(${indexToColumnLetters(start.col + 1)}${outR1}:${indexToColumnLetters(start.col + outCols.length)}${outR1})`);
+          formulaCount++;
+        } else {
+          gtRange.setValue(Math.round(rowSum * 1e6) / 1e6);
+        }
+        applyCellStyle(gtRange, { bold: true, fill_color: '#EEF2FF', font_color: '#1E3A8A', number_format: '#,##0.##' });
+      }
+    }
+
+    let lastRow = start.row + rowKeys.length;
+    if (include_grand_total_row && rowKeys.length > 0) {
+      const tRow = start.row + 1 + rowKeys.length;
+      lastRow = tRow;
+      const fRow1 = start.row + 2;
+      const lRow1 = start.row + 1 + rowKeys.length;
+      const tLbl = targetSheet.getRange(tRow, start.col, 1, 1);
+      tLbl.setValue('总计');
+      applyCellStyle(tLbl, { bold: true, fill_color: '#EEF2FF', font_color: '#1E3A8A' });
+
+      for (let cIdx = 0; cIdx < outCols.length; cIdx++) {
+        const outC = start.col + 1 + cIdx;
+        const colL = indexToColumnLetters(outC);
+        const fn = outCols[cIdx].vs.func === 'average' ? 'AVERAGE' : (outCols[cIdx].vs.func === 'min' ? 'MIN' : (outCols[cIdx].vs.func === 'max' ? 'MAX' : 'SUM'));
+        const tc = targetSheet.getRange(tRow, outC, 1, 1);
+        if (use_dynamic_formulas && typeof tc.setFormula === 'function') {
+          tc.setFormula(`=${fn}(${colL}${fRow1}:${colL}${lRow1})`);
+          formulaCount++;
+        } else {
+          tc.setValue(calcAgg(records, outCols[cIdx].vs.rel, outCols[cIdx].vs.func));
+        }
+        applyCellStyle(tc, { bold: true, fill_color: '#EEF2FF', font_color: '#1E3A8A', number_format: '#,##0.##' });
+      }
+
+      if (addGrandCol) {
+        const gtCol = start.col + totalCols - 1;
+        const colL = indexToColumnLetters(gtCol);
+        const tc = targetSheet.getRange(tRow, gtCol, 1, 1);
+        if (use_dynamic_formulas && typeof tc.setFormula === 'function') {
+          tc.setFormula(`=SUM(${colL}${fRow1}:${colL}${lRow1})`);
+          formulaCount++;
+        } else {
+          tc.setValue(calcAgg(records, resolvedVals[0].rel, resolvedVals[0].func));
+        }
+        applyCellStyle(tc, { bold: true, fill_color: '#EEF2FF', font_color: '#1E3A8A', number_format: '#,##0.##' });
+      }
+    }
+
+    const writtenRangeA1 = formatRangeA1(start.row, start.col, lastRow, start.col + totalCols - 1);
+    const highlightRegions = [
+      { sheet_name: actualSrcName, range_a1: formatRangeA1(bounds.startRow, bounds.startCol, bounds.endRow, bounds.endCol), role: 'source', label: `源数据 ${actualSrcName}` },
+      { sheet_name: resolvedTargetName, range_a1: writtenRangeA1, role: 'pivot', label: `动态透视表 ${writtenRangeA1}` }
+    ];
+
+    this.onVisualEffect({ type: 'highlight', tool: 'excel_create_pivot_summary', regions: highlightRegions });
+    this.onCursorChange({
+      visible: true,
+      cursorId: cursor_id,
+      agentName: agent_name || undefined,
+      color: color || undefined,
+      sheetName: resolvedTargetName,
+      phase: 'executing',
+      label: `生成动态透视表 ${writtenRangeA1}`,
+      anchor: writtenRangeA1,
+      highlights: highlightRegions
+    });
+
+    await this.waitForFormulaCalculation(5_000);
+    const snapshot = workbook.save();
+    this.onSnapshotCommitted({
+      message: commit_message || `Create pivot summary on ${resolvedTargetName}!${writtenRangeA1}`,
+      snapshot
+    });
+
+    return {
+      status: 'ok',
+      source_sheet_name: actualSrcName,
+      source_range_a1: formatRangeA1(bounds.startRow, bounds.startCol, bounds.endRow, bounds.endCol),
+      target_sheet_name: resolvedTargetName,
+      written_range_a1: writtenRangeA1,
+      row_field: headers[rowIdx],
+      column_field: colIdx >= 0 ? headers[colIdx] : null,
+      row_keys: rowKeys,
+      column_keys: colKeys,
+      row_count: rowKeys.length,
+      col_count: totalCols,
+      formula_count: formulaCount,
+      use_dynamic_formulas,
+      highlight_regions: highlightRegions,
       snapshot_json: JSON.stringify(snapshot)
     };
   }

@@ -18,7 +18,7 @@ $catalog = @{
         DefaultOutDir  = 'publish/excel-agent'
         DefaultPort    = 5181
         McpRoute       = '/mcp/excel'
-        BuiltinSkills  = @('excel-sheet-organizer')
+        BuiltinSkills  = @('excel-sheet-organizer', 'excel-formula-and-pivot-analyst')
     }
     word = @{
         AssemblyName   = 'WordAgent'

@@ -122,6 +122,7 @@ public static class ProductHostBootstrapper
         {
             case "excel":
                 builder.Services.AddSingleton<OpenXmlUniverConverter>();
+                builder.Services.AddSingleton<ExcelWorkbookAnalyzer>();
                 builder.Services.AddSingleton<WorkbookComplexityGuard>();
                 builder.Services.AddSingleton<IDocumentComplexityGuard>(sp => sp.GetRequiredService<WorkbookComplexityGuard>());
                 builder.Services.AddSingleton(sp => new WorkspaceDocumentCatalog(

@@ -15,11 +15,14 @@
   <ItemGroup>
     <ProductSkillContent Include="..\..\Studio.Core\Skills\builtin\excel-sheet-organizer\**\*"
                          Link="skills/builtin/excel-sheet-organizer/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProductSkillContent Include="..\..\Studio.Core\Skills\builtin\excel-formula-and-pivot-analyst\**\*"
+                         Link="skills/builtin/excel-formula-and-pivot-analyst/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
     <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\excel.html" Link="wwwroot/excel.html" />
     <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\excel-app.js" Link="wwwroot/excel-app.js" />
+    <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\excel-visual-effects.js" Link="wwwroot/excel-visual-effects.js" />
     <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\univer-bridge.js" Link="wwwroot/univer-bridge.js" />
     <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\styles\excel-workbench.css" Link="wwwroot/styles/excel-workbench.css" />
     <ProductWwwRootContent Include="..\..\Studio.Host\wwwroot\vendor\univer-sheets-bundle.mjs" Link="wwwroot/vendor/univer-sheets-bundle.mjs" />

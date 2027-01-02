@@ -41,8 +41,8 @@ public sealed class OfficeSuitePromptContributor : IAgentPromptContributor
         if (kinds.Contains("excel") || kinds.Contains("xlsx"))
         {
             tips.Add(context.IsEnglish
-                ? "- Excel: prefer structured batch writes (excel_write_table / excel_apply_edits) and verify formulas with excel_audit_formulas."
-                : "- Excel 表格：优先批量写入表格与公式，并在修改后核查公式错误。");
+                ? "- Excel: prefer structured batch writes (excel_write_table / excel_apply_edits), use excel_analyze_cross_sheet_refs & excel_debug_formula for multi-sheet lineage and root-cause error tracing, and use excel_create_pivot_summary for dynamic formula-backed pivot tables."
+                : "- Excel 表格：优先批量写入表格与公式，使用 excel_analyze_cross_sheet_refs / excel_debug_formula 做跨表引用分析与公式根因溯源，使用 excel_create_pivot_summary 生成动态透视汇总表。");
         }
 
         return tips.Count == 0 ? null : string.Join("\n", tips);
@@ -86,6 +86,7 @@ public static class StudioHostMcpExtensions
             sp.GetRequiredService<NativeGitColdRepository>()));
 
         services.AddSingleton<OpenXmlUniverConverter>();
+        services.AddSingleton<ExcelWorkbookAnalyzer>();
         services.AddSingleton<WorkbookComplexityGuard>();
         services.AddSingleton<IDocumentComplexityGuard>(sp => sp.GetRequiredService<WorkbookComplexityGuard>());
         services.AddSingleton(sp => new WorkspaceDocumentCatalog(

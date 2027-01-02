@@ -194,7 +194,7 @@ public sealed class SkillsEngineTests : IDisposable
 
         var names = all.Select(s => s.Metadata.Name).OrderBy(n => n, StringComparer.Ordinal).ToList();
         Assert.Equal<string>(
-            ["excel-sheet-organizer", "pdf-contract-review", "pdf-deep-analysis", "ppt-deck-builder", "ppt-polish-and-audit", "word-contract-redline", "word-report-formatter"],
+            ["excel-formula-and-pivot-analyst", "excel-sheet-organizer", "pdf-contract-review", "pdf-deep-analysis", "ppt-deck-builder", "ppt-polish-and-audit", "word-contract-redline", "word-report-formatter"],
             names);
 
         var pdfAnalysis = catalog.LoadSkill("pdf-deep-analysis");

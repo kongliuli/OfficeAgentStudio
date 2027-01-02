@@ -1,16 +1,16 @@
 # Office Agent Studio (`v2.1.0`) — 真实 Agent 接入与实战验收指南
 
-## 0. 四产品独立端点与工具总览（共 48 个 MCP 工具 / 13 套 Skills）
+## 0. 四产品独立端点与工具总览（共 51 个 MCP 工具 / 14 套 Skills）
 
 `OfficeAgentStudio` 面向 **4 款独立产品**（`ExcelAgent`、`WordAgent`、`PdfAgent`、`PptAgent`）提供严格隔离的 MCP 端点与 `--stdio` 代理，共享统一后端核心（`Studio.Core`）与前端核心（`Studio.Web.Core`）：
 
 | 独立产品 | 默认端口 | MCP 端点 | 工具数 | 组成说明 |
 | :--- | ---: | :--- | ---: | :--- |
-| **ExcelAgent** | `5181` | `/mcp/excel` | **16** | 4 共享 + 2 Skills + 10 Excel（含 `excel_write_table`、`excel_transform_range`、多光标聚焦） |
+| **ExcelAgent** | `5181` | `/mcp/excel` | **19** | 4 共享 + 2 Skills + 13 Excel（含 `excel_analyze_cross_sheet_refs`、`excel_debug_formula`、`excel_create_pivot_summary`、`excel_write_table`、`excel_transform_range`、多光标聚焦） |
 | **WordAgent** | `5182` | `/mcp/word` | **17** | 4 共享 + 2 Skills + 11 Word（`WordDeepEngine`：`word_format_blocks`、`word_manage_table`、`word_manage_sections`、`word_insert_media`） |
 | **PdfAgent** | `5183` | `/mcp/pdf` | **16** | 4 共享 + 2 Skills + 10 PDF（PDFsharp 物理烘焙导出、页面管理/脱敏、AcroForm、XY-Cut 表格提取、视觉读页） |
 | **PptAgent** | `5184` | `/mcp/ppt` | **17** | 4 共享 + 2 Skills + 11 PPT（母版建页、形状/媒体管理、表格与原生 OOXML 图表） |
-| **Studio.Host**（一体化兼容宿主） | `5180` | `/mcp` 与 `/mcp/{kind}` | **48** | 提供全部 4 个隔离端点及全量兼容入口 `/mcp` |
+| **Studio.Host**（一体化兼容宿主） | `5180` | `/mcp` 与 `/mcp/{kind}` | **51** | 提供全部 4 个隔离端点及全量兼容入口 `/mcp` |
 
 > **端口说明**：下述示例使用 `<REPO_ROOT>` 表示本地仓库根目录（禁止写死个人盘符路径）。若运行当前 `main` 分支的 `Studio.Host`，将端口统一设为 `5180`；若运行已拆分的独立产品宿主，分别对应 `5181`（Excel）、`5182`（Word）、`5183`（PDF）、`5184`（PPT）。
 

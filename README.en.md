@@ -1,6 +1,6 @@
 # Office Agent Studio (`v2.1.0`)
 
-Office Agent Studio is a local-first, model-agnostic Office Agent workbench for Excel, Word, PDF, and PowerPoint. It combines deterministic document engines (including `WordDeepEngine`), a hot SQLite history, a cold Git archive, **48 MCP tools**, and **13 Agent Skills** over Streamable HTTP and `--stdio`.
+Office Agent Studio is a local-first, model-agnostic Office Agent workbench for Excel, Word, PDF, and PowerPoint. It combines deterministic document engines (including `WordDeepEngine` and `ExcelWorkbookAnalyzer`), a hot SQLite history, a cold Git archive, **51 MCP tools**, and **14 Agent Skills** over Streamable HTTP and `--stdio`.
 
 ## 4-Product Independent Architecture
 
@@ -8,18 +8,18 @@ Office Agent Studio is a local-first, model-agnostic Office Agent workbench for 
 
 | Product | Format | Default Port | MCP Endpoint | MCP Tools | Dedicated Workbench Highlights |
 | :--- | :--- | ---: | :--- | ---: | :--- |
-| **ExcelAgent** | `.xlsx` | `5181` | `/mcp/excel` | **16** | `excel_write_table`, `excel_transform_range`, DFS formula cycle detection, multi-cursor presence |
+| **ExcelAgent** | `.xlsx` | `5181` | `/mcp/excel` | **19** | `excel_analyze_cross_sheet_refs`, `excel_debug_formula`, formula-backed `excel_create_pivot_summary`, animated formula lineage & multi-region highlight replay, `excel_write_table`, `excel_transform_range` |
 | **WordAgent** | `.docx` | `5182` | `/mcp/word` | **17** | `WordDeepEngine` (`word_format_blocks`, `word_manage_table`, `word_manage_sections`, `word_insert_media`), 3-column workbench with outline TOC, headers/footers, comment reply/delete, Markdown export |
 | **PdfAgent** | `.pdf` | `5183` | `/mcp/pdf` | **16** | PDFsharp physical baked export, merge/split/rotate/watermark/redaction, AcroForm read/write, XY-Cut layout & table Markdown extraction, lazy-rendered reader |
 | **PptAgent** | `.pptx` | `5184` | `/mcp/ppt` | **17** | Theme/Master/Layout style resolution, recursive `GroupShape` edits, slide creation, shapes/media, tables & native OOXML charts |
 
 - **Minimalist Per-Product UI**: Each product uses a clean **48px topbar**, a focused document canvas, a **right-side 4-Tab contextual panel** (converging LayerFS version graph, multi-cursor presence, AI motion replay, and Agent Skills), and a **floating AI replay capsule**, preserving zero-build native ES Modules, strict CSP (no inline event handlers), and bilingual `zh-CN` / `en-US` i18n.
-- **4-Product Independent Hosts & Unified Compatibility Host**: All 4 standalone product hosts (`src/Products/ExcelAgent:5181`, `WordAgent:5182`, `PdfAgent:5183`, `PptAgent:5184`) are landed on `main`, each serving its dedicated standalone workbench (`/` and `/{kind}`) and isolated `/mcp/{kind}` endpoint. The all-in-one compatibility host `src/Studio.Host` (port `5180`) remains available for multi-format sessions and `/mcp` (48 tools).
+- **4-Product Independent Hosts & Unified Compatibility Host**: All 4 standalone product hosts (`src/Products/ExcelAgent:5181`, `WordAgent:5182`, `PdfAgent:5183`, `PptAgent:5184`) are landed on `main`, each serving its dedicated standalone workbench (`/` and `/{kind}`) and isolated `/mcp/{kind}` endpoint. The all-in-one compatibility host `src/Studio.Host` (port `5180`) remains available for multi-format sessions and `/mcp` (51 tools).
 
 ## Highlights (`v2.1.0`)
 
-- **48 MCP Tools**: Strictly isolated per-product endpoints (`16` Excel, `17` Word, `16` PDF, `17` PPT; each includes 4 shared + 2 skill tools), plus `/mcp` exposing all 48 tools.
-- **13 Agent Skills** (`skill_list` / `skill_load`, `/skill-name` trigger): **7 built-in skills** (`excel-sheet-organizer`, `word-contract-redline`, `word-report-formatter`, `pdf-deep-analysis`, `pdf-contract-review`, `ppt-deck-builder`, `ppt-polish-and-audit`) plus **6 mounted community skills** (`xlsx`, `docx`, `pptx`, `pdf` with `references/`, `doc-coauthoring`, `invoice-organizer`) via `Studio:ExternalSkillDirs`.
+- **51 MCP Tools**: Strictly isolated per-product endpoints (`19` Excel, `17` Word, `16` PDF, `17` PPT; each includes 4 shared + 2 skill tools), plus `/mcp` exposing all 51 tools.
+- **14 Agent Skills** (`skill_list` / `skill_load`, `/skill-name` trigger): **8 built-in skills** (`excel-sheet-organizer`, `excel-formula-and-pivot-analyst`, `word-contract-redline`, `word-report-formatter`, `pdf-deep-analysis`, `pdf-contract-review`, `ppt-deck-builder`, `ppt-polish-and-audit`) plus **6 mounted community skills** (`xlsx`, `docx`, `pptx`, `pdf` with `references/`, `doc-coauthoring`, `invoice-organizer`) via `Studio:ExternalSkillDirs`.
 - **Multi-Agent Cursors & Floating Replay Capsule**: Live cursor presence (`/api/canvas/cursors`), selection highlights, follow/jump controls, and 0.5x / 1x / 2x replay.
 - **Security & Approvals**: Cross-platform `DocumentIdGuard` path-traversal protection, bounded OOXML archive/XML parsing, PDF hidden-text prompt-injection alerts, and single-use SEP-2322 approval tickets for destructive operations.
 
@@ -75,11 +75,11 @@ Each product executable also supports `--stdio` (automatically targeting its own
 ## Verification
 
 ```bash
-# Full cross-platform regression gate (docs-sync + 79 xUnit tests + Node unit + stdio + publish + 4-product smoke)
+# Full cross-platform regression gate (docs-sync + 89 xUnit tests + Node unit + stdio + publish + 4-product smoke)
 node scripts/regression-gate.mjs --clean
 
 # Or run individual stages:
-dotnet test OfficeAgentStudio.sln --nologo   # 79 xUnit tests
+dotnet test OfficeAgentStudio.sln --nologo   # 89 xUnit tests
 node src/Studio.Web.Core/tests/static-audit.test.mjs
 node scripts/test-excel-bridge-unit.mjs
 node scripts/test-stdio.mjs

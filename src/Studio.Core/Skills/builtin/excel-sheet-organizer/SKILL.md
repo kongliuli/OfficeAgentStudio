@@ -6,6 +6,9 @@ max_rounds: 16
 recommended_tools:
   - excel_inspect_workbook
   - excel_read_range
+  - excel_analyze_cross_sheet_refs
+  - excel_debug_formula
+  - excel_create_pivot_summary
   - excel_audit_formulas
   - excel_query_and_aggregate
   - excel_modify_structure
