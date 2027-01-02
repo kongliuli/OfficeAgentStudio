@@ -468,6 +468,184 @@ public sealed class PptDeepEngineTests : IDisposable
         AssertValidPptxSchema(pptxPath);
     }
 
+    [Fact]
+    public void ThemeEngine_AppliesPresetsAndCustomOverrides_ValidatesOpenXmlAndPersists()
+    {
+        var pptxPath = Path.Combine(_tempRoot, "theme-skin.pptx");
+        OpenXmlPptEngine.CreateDefaultSampleDeck(pptxPath);
+        AssertValidPptxSchema(pptxPath);
+
+        var engine = new OpenXmlPptEngine();
+
+        // 1. Inspect available presets & current theme
+        var initial = engine.GetTheme(pptxPath);
+        Assert.Equal(6, initial.AvailablePresets.Count);
+        Assert.Contains(initial.AvailablePresets, p => p.PresetId == "executive-blue");
+        Assert.Contains(initial.AvailablePresets, p => p.PresetId == "midnight-dark");
+        Assert.NotNull(initial.Theme);
+
+        // 2. Apply midnight-dark preset with slide harmonization
+        var darkResult = engine.ManageTheme(pptxPath, new PptManageThemeRequest(
+            Action: "apply_preset",
+            PresetId: "midnight-dark",
+            ApplyToSlides: true));
+        Assert.Equal("midnight-dark", darkResult.AppliedPresetId);
+        Assert.Equal("midnight-dark", darkResult.Theme.ThemeName);
+        Assert.Equal("#38BDF8", darkResult.Theme.ColorScheme["accent1"]);
+        Assert.Equal("#0F172A", darkResult.Theme.ColorScheme["lt1"]);
+        Assert.Equal("Inter", darkResult.Theme.MajorFont);
+        Assert.Equal(3, darkResult.SlidesUpdated);
+        AssertValidPptxSchema(pptxPath);
+
+        // Re-read from disk to confirm real OpenXML ThemePart persistence
+        var reloadedDark = engine.GetTheme(pptxPath);
+        Assert.Equal("midnight-dark", reloadedDark.Theme.ThemeName);
+        Assert.Equal("#38BDF8", reloadedDark.Theme.ColorScheme["accent1"]);
+        var darkProj = engine.BuildProjection(pptxPath, "theme-skin");
+        Assert.All(darkProj.Slides, s => Assert.Equal("0F172A", s.BackgroundColorHex?.TrimStart('#')));
+
+        // 3. Apply custom color & font overrides on top of emerald-finance
+        var customResult = engine.ManageTheme(pptxPath, new PptManageThemeRequest(
+            Action: "set_custom",
+            PresetId: "emerald-finance",
+            MajorFont: "Georgia",
+            MinorFont: "Verdana",
+            CustomColorScheme: new Dictionary<string, string>
+            {
+                ["accent1"] = "#DC2626",
+                ["accent2"] = "#0EA5E9"
+            },
+            ApplyToSlides: true));
+        Assert.Equal("Georgia", customResult.Theme.MajorFont);
+        Assert.Equal("Verdana", customResult.Theme.MinorFont);
+        Assert.Equal("#DC2626", customResult.Theme.ColorScheme["accent1"]);
+        Assert.Equal("#0EA5E9", customResult.Theme.ColorScheme["accent2"]);
+        AssertValidPptxSchema(pptxPath);
+    }
+
+    [Fact]
+    public void OutlineToDeck_GeneratesMultiLayoutDeckWithNotesAndTheme_ValidatesOpenXml()
+    {
+        var pptxPath = Path.Combine(_tempRoot, "outline-deck.pptx");
+        var engine = new OpenXmlPptEngine();
+
+        var markdownOutline = """
+            # 2027 AI Productivity Strategy
+            > Q1 Board Review · Executive Briefing
+
+            ## Core KPI Highlights
+            - Active Workspaces: 12,480 (+68% YoY)
+            - Avg Task Completion: 4.2 min (-54%)
+            - Enterprise Retention: 96.4% (+3.1pt)
+            - NPS Score: 74 (+12pt)
+            > Notes: Emphasize the 54% latency reduction driven by local-first execution.
+
+            ## Architecture Comparison
+            ### Cloud-Only Legacy
+            - High token latency and data egress risk
+            - No deterministic local OpenXML validation
+            - Fragile format round-tripping
+            ### OfficeAgentStudio Local-First
+            - Native OpenXML + LayerFS time-travel commits
+            - Strict CSP zero-build web workbench
+            - Isolated MCP tool surfaces per product
+
+            ## Quarterly Revenue Breakdown
+            | Region | Q3 Revenue | Q4 Revenue | YoY Growth |
+            | --- | --- | --- | --- |
+            | North America | $4.2M | $5.8M | +38% |
+            | Europe | $2.9M | $3.7M | +28% |
+            | APAC | $3.1M | $4.6M | +48% |
+
+            ## Execution Roadmap
+            - Ship Presenter Mode with teleprompter & dwell timer
+            - Roll out One-Click Master Theme Skinning
+            - Launch Outline-to-Deck end-to-end Skill
+
+            ## Key Takeaways & Next Steps
+            - Prioritize enterprise security and zero-error OpenXML output
+            - Expand community skill ecosystem in Q2
+            """;
+
+        var result = engine.GenerateDeckFromOutline(pptxPath, new PptGenerateDeckFromOutlineRequest(
+            SourceText: markdownOutline,
+            ThemePresetId: "tech-cyber",
+            IncludeAgenda: true,
+            GenerateNotes: true,
+            MaxSlides: 12));
+
+        Assert.Equal("2027 AI Productivity Strategy", result.DeckTitle);
+        Assert.Equal("tech-cyber", result.AppliedThemeId);
+        Assert.True(result.SlideCount >= 6, $"Expected at least 6 slides, got {result.SlideCount}");
+        Assert.Contains(result.Slides, s => s.LayoutKind == "cover");
+        Assert.Contains(result.Slides, s => s.LayoutKind == "agenda");
+        Assert.Contains(result.Slides, s => s.LayoutKind == "metric_cards");
+        Assert.Contains(result.Slides, s => s.LayoutKind == "two_column");
+        Assert.Contains(result.Slides, s => s.LayoutKind == "table");
+        Assert.Contains(result.Slides, s => s.LayoutKind == "summary");
+        Assert.All(result.Slides, s => Assert.True(s.HasNotes, $"Slide {s.SlideNumber} ({s.LayoutKind}) missing speaker notes"));
+
+        // Verify valid OpenXML schema & zero overlap warnings
+        AssertValidPptxSchema(pptxPath);
+        var audit = engine.AuditLayout(pptxPath);
+        Assert.DoesNotContain(audit.Warnings, w => w.Code == "shape_overlap");
+
+        // Verify explicit speaker note was preserved
+        var kpiSlideMeta = result.Slides.First(s => s.LayoutKind == "metric_cards");
+        var kpiSlide = engine.ReadSlide(pptxPath, kpiSlideMeta.SlideNumber);
+        Assert.Contains("54% latency reduction", kpiSlide.Notes ?? string.Empty);
+
+        // Verify plain long-document fallback (no Markdown headings) also generates a valid deck
+        var plainDocPath = Path.Combine(_tempRoot, "plain-doc-deck.pptx");
+        var plainResult = engine.GenerateDeckFromOutline(plainDocPath, new PptGenerateDeckFromOutlineRequest(
+            SourceText: "Enterprise AI Adoption Report\n\nOrganizations are accelerating deployment of local-first agent tools to protect sensitive financial and legal documents while boosting analyst velocity.\n\nSecurity teams require deterministic audit trails, strict CSP boundaries, and instant rollback across spreadsheets, contracts, and executive decks.\n\nNext quarter milestones focus on deeper presenter workflows, theme governance, and automated outline synthesis.",
+            ThemePresetId: "academic-serif",
+            IncludeAgenda: false,
+            GenerateNotes: true));
+        Assert.True(plainResult.SlideCount >= 2);
+        AssertValidPptxSchema(plainDocPath);
+    }
+
+    [Fact]
+    public async Task PptDocumentStore_TracksThemeAndOutlineGeneration_InLayerFs()
+    {
+        var dataDir = Path.Combine(_tempRoot, "layerfs-ppt-v3");
+        var hotEngine = new Studio.Core.GitEngine.SqliteHotSnapshotEngine(Path.Combine(dataDir, "hot.db"));
+        var coldRepo = new Studio.Core.GitEngine.NativeGitColdRepository(Path.Combine(dataDir, "cold-repo"));
+        await hotEngine.InitializeAsync();
+        await coldRepo.EnsureInitializedAsync();
+
+        var store = new PptDocumentStore(Path.Combine(dataDir, "ppt-docs"), new OpenXmlPptEngine(), hotEngine, coldRepo);
+
+        var (genResult, genTrack) = await store.GenerateDeckFromOutlineAndTrackAsync(
+            "ws-ppt-v3",
+            "main",
+            "v3-deck",
+            new PptGenerateDeckFromOutlineRequest(
+                SourceText: "# Launch Plan\n## Milestones\n- Alpha in April\n- GA in June\n## Metrics\n- Users: 50K (+120%)\n- SLA: 99.95% (+0.2%)",
+                ThemePresetId: "warm-amber",
+                IncludeAgenda: false,
+                GenerateNotes: true));
+
+        Assert.True(genTrack.ColdCommitted);
+        Assert.Equal("warm-amber", genResult.AppliedThemeId);
+        Assert.True(genResult.SlideCount >= 3);
+
+        var (themeResult, themeTrack) = await store.ManageThemeAndTrackAsync(
+            "ws-ppt-v3",
+            "main",
+            "v3-deck",
+            new PptManageThemeRequest(Action: "apply_preset", PresetId: "executive-blue", ApplyToSlides: true));
+
+        Assert.True(themeTrack.ColdCommitted);
+        Assert.Equal("executive-blue", themeResult.AppliedPresetId);
+        Assert.NotEqual(genTrack.HotCommitId, themeTrack.HotCommitId);
+
+        var currentTheme = await store.GetThemeAsync("v3-deck");
+        Assert.NotNull(currentTheme);
+        Assert.Equal("executive-blue", currentTheme!.Theme.ThemeName);
+    }
+
     private static void AssertValidPptxSchema(string pptxPath)
     {
         using var doc = PresentationDocument.Open(pptxPath, isEditable: false);

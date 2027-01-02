@@ -10,11 +10,11 @@ export const REPO_ROOT = path.resolve(__dirname, '..');
 
 export const STUDIO_METADATA = Object.freeze({
   version: '2.1.0',
-  totalMcpTools: 54,
-  totalSkills: 14,
-  builtinSkills: 8,
+  totalMcpTools: 56,
+  totalSkills: 15,
+  builtinSkills: 9,
   communitySkills: 6,
-  xunitTestCount: 103,
+  xunitTestCount: 106,
   mcpProtocolVersion: '2025-11-25',
   stdioProtocolVersion: '2026-07-28'
 });
@@ -156,13 +156,15 @@ export const PRODUCTS = Object.freeze([
     mcpPath: '/mcp/ppt',
     fallbackRoute: '/?app=ppt',
     viewRoute: '/ppt',
-    expectedToolCount: 17,
+    expectedToolCount: 19,
     requiredTools: [
       'ppt_inspect_deck',
       'ppt_create_slide',
       'ppt_manage_shapes',
       'ppt_manage_media',
       'ppt_manage_tables_and_charts',
+      'ppt_manage_theme',
+      'ppt_generate_deck_from_outline',
       'skill_list',
       'skill_load'
     ],

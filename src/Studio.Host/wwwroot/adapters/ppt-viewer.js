@@ -35,26 +35,49 @@ const MASTER_FONT_PRESETS = [
 
 const MASTER_PALETTE_PRESETS = {
   'executive-blue': {
-    labelKey: 'ppt.master.paletteBlue',
-    colors: { dk1: '#0F172A', accent1: '#2563EB', accent2: '#0EA5E9', accent3: '#1E40AF', accent4: '#475569', accent5: '#38BDF8' }
+    labelKey: 'ppt.theme.preset.executive-blue',
+    majorFont: 'Microsoft YaHei',
+    minorFont: 'Calibri',
+    colors: { dk1: '#0F172A', lt1: '#FFFFFF', accent1: '#2563EB', accent2: '#0EA5E9', accent3: '#1E40AF', accent4: '#475569', accent5: '#38BDF8' }
+  },
+  'tech-cyber': {
+    labelKey: 'ppt.theme.preset.tech-cyber',
+    majorFont: 'Inter',
+    minorFont: 'Noto Sans SC',
+    colors: { dk1: '#0F172A', lt1: '#F8FAFC', accent1: '#4F46E5', accent2: '#06B6D4', accent3: '#7C3AED', accent4: '#0EA5E9', accent5: '#6366F1' }
   },
   'emerald-finance': {
-    labelKey: 'ppt.master.paletteEmerald',
-    colors: { dk1: '#064E3B', accent1: '#059669', accent2: '#10B981', accent3: '#0D9488', accent4: '#334155', accent5: '#34D399' }
+    labelKey: 'ppt.theme.preset.emerald-finance',
+    majorFont: 'Segoe UI',
+    minorFont: 'Calibri',
+    colors: { dk1: '#064E3B', lt1: '#FFFFFF', accent1: '#059669', accent2: '#10B981', accent3: '#0D9488', accent4: '#334155', accent5: '#34D399' }
   },
-  'slate-indigo': {
-    labelKey: 'ppt.master.paletteIndigo',
-    colors: { dk1: '#1E1B4B', accent1: '#4F46E5', accent2: '#7C3AED', accent3: '#6366F1', accent4: '#334155', accent5: '#818CF8' }
+  'academic-serif': {
+    labelKey: 'ppt.theme.preset.academic-serif',
+    majorFont: 'Georgia',
+    minorFont: 'Source Sans 3',
+    colors: { dk1: '#1C1917', lt1: '#FDFBF7', accent1: '#7F1D1D', accent2: '#1E3A8A', accent3: '#B45309', accent4: '#57534E', accent5: '#991B1B' }
   },
   'warm-amber': {
-    labelKey: 'ppt.master.paletteAmber',
-    colors: { dk1: '#451A03', accent1: '#D97706', accent2: '#EA580C', accent3: '#B45309', accent4: '#57534E', accent5: '#F59E0B' }
+    labelKey: 'ppt.theme.preset.warm-amber',
+    majorFont: 'PingFang SC',
+    minorFont: 'Microsoft YaHei',
+    colors: { dk1: '#451A03', lt1: '#FFFDF7', accent1: '#D97706', accent2: '#EA580C', accent3: '#B45309', accent4: '#57534E', accent5: '#F59E0B' }
   },
-  'crimson-modern': {
-    labelKey: 'ppt.master.paletteCrimson',
-    colors: { dk1: '#450A0A', accent1: '#DC2626', accent2: '#E11D48', accent3: '#991B1B', accent4: '#334155', accent5: '#FB7185' }
+  'midnight-dark': {
+    labelKey: 'ppt.theme.preset.midnight-dark',
+    majorFont: 'Inter',
+    minorFont: 'Noto Sans SC',
+    colors: { dk1: '#F8FAFC', lt1: '#0F172A', accent1: '#38BDF8', accent2: '#818CF8', accent3: '#34D399', accent4: '#FBBF24', accent5: '#F472B6' }
   }
 };
+
+function formatDurationMmSs(totalSec) {
+  const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 function relativeLuminance(hex) {
   const clean = sanitizeHex6(hex);
@@ -272,6 +295,9 @@ export class PptDeckViewer {
     this._draggedSlideNum = null;
     this._presentOverlay = null;
     this._presentKeyHandler = null;
+    this._presentTimerId = null;
+    this._presentFullscreenHandler = null;
+    this._themeApplying = false;
   }
 
   setDocument(documentId) {
@@ -840,33 +866,58 @@ export class PptDeckViewer {
       `;
     }).join('');
 
+    const activeThemeName = projection.theme?.themeName || '';
+    const activePresetId = MASTER_PALETTE_PRESETS[activeThemeName]
+      ? activeThemeName
+      : (this.selectedMasterPalette && MASTER_PALETTE_PRESETS[this.selectedMasterPalette] ? this.selectedMasterPalette : 'deck');
+
+    const themeSkinCardsHtml = Object.entries(MASTER_PALETTE_PRESETS).map(([id, cfg]) => {
+      const isAct = activePresetId === id ? ' active' : '';
+      return `
+        <button type="button" class="ppt-theme-skin-btn theme-skin-${escapeHtml(id)}${isAct}" data-theme-preset="${escapeHtml(id)}" title="${escapeHtml(t(cfg.labelKey))} (${escapeHtml(cfg.majorFont)} / ${escapeHtml(cfg.minorFont)})">
+          <span class="ppt-theme-skin-dots" aria-hidden="true">
+            <span class="ppt-skin-dot dot-bg"></span>
+            <span class="ppt-skin-dot dot-a1"></span>
+            <span class="ppt-skin-dot dot-a2"></span>
+          </span>
+          <span class="ppt-theme-skin-name">${escapeHtml(t(cfg.labelKey))}</span>
+        </button>
+      `;
+    }).join('');
+
     const masterBarHtml = this.masterBarOpen
       ? `
         <div class="ppt-master-bar">
-          <label class="ppt-master-item">
-            <span class="ppt-master-label">${escapeHtml(t('ppt.master.layout'))}</span>
-            <select id="ppt-master-layout-select" class="soft-select ppt-master-select">
-              ${layoutOptions.map((name) => `<option value="${escapeHtml(name)}"${name === activeLayout ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}
-            </select>
-          </label>
-          <label class="ppt-master-item">
-            <span class="ppt-master-label">${escapeHtml(t('ppt.master.fonts'))}</span>
-            <select id="ppt-master-font-select" class="soft-select ppt-master-select">
-              ${fontOptions.map((name) => `<option value="${escapeHtml(name)}"${name === activeFont ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}
-            </select>
-          </label>
-          <div class="ppt-master-item">
-            <span class="ppt-master-label">${escapeHtml(t('ppt.master.palette'))}</span>
-            <select id="ppt-master-palette-select" class="soft-select ppt-master-select">
-              ${paletteSelectOptions.map((opt) => `<option value="${escapeHtml(opt.id)}"${opt.id === this.selectedMasterPalette ? ' selected' : ''}>${escapeHtml(opt.label)}</option>`).join('')}
-            </select>
-            <span class="ppt-master-swatches">
-              ${paletteEntries.map(([k, hex]) => `<button type="button" class="ppt-master-swatch" data-master-color="${hex}" title="${k}: ${hex}" style="background:${hex};"></button>`).join('')}
-            </span>
+          <div class="ppt-master-row">
+            <div class="ppt-master-item">
+              <span class="ppt-master-label">${escapeHtml(t('ppt.theme.panelTitle'))}</span>
+              <div class="ppt-theme-skin-strip" id="ppt-theme-skin-strip">
+                ${themeSkinCardsHtml}
+              </div>
+            </div>
           </div>
-          <div class="ppt-master-actions">
-            <button type="button" class="soft-btn" id="btn-ppt-apply-palette">${escapeHtml(t('ppt.master.applyPalette'))}</button>
-            <button type="button" class="soft-btn" id="btn-ppt-new-from-layout">${escapeHtml(t('ppt.master.newFromLayout'))}</button>
+          <div class="ppt-master-row">
+            <label class="ppt-master-item">
+              <span class="ppt-master-label">${escapeHtml(t('ppt.master.layout'))}</span>
+              <select id="ppt-master-layout-select" class="soft-select ppt-master-select">
+                ${layoutOptions.map((name) => `<option value="${escapeHtml(name)}"${name === activeLayout ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="ppt-master-item">
+              <span class="ppt-master-label">${escapeHtml(t('ppt.master.fonts'))}</span>
+              <select id="ppt-master-font-select" class="soft-select ppt-master-select">
+                ${fontOptions.map((name) => `<option value="${escapeHtml(name)}"${name === activeFont ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}
+              </select>
+            </label>
+            <div class="ppt-master-item">
+              <span class="ppt-master-label">${escapeHtml(t('ppt.master.palette'))}</span>
+              <span class="ppt-master-swatches">
+                ${paletteEntries.map(([k, hex]) => `<button type="button" class="ppt-master-swatch" data-master-color="${hex}" title="${k}: ${hex}" style="background:${hex};"></button>`).join('')}
+              </span>
+            </div>
+            <div class="ppt-master-actions">
+              <button type="button" class="soft-btn" id="btn-ppt-new-from-layout">${escapeHtml(t('ppt.master.newFromLayout'))}</button>
+            </div>
           </div>
         </div>
       `
@@ -979,73 +1030,392 @@ export class PptDeckViewer {
 
     const slides = this.projection.slides;
     let curIdx = Math.max(0, Math.min(slides.length - 1, this.activeSlideNumber - 1));
-    let showNotes = false;
+    let consoleMode = true;
+    let blackout = false;
+    let timerRunning = true;
+    let totalSeconds = 0;
+    let slideSeconds = 0;
+    const fontSizeClasses = ['ppt-notes-sz-sm', 'ppt-notes-sz-md', 'ppt-notes-sz-lg', 'ppt-notes-sz-xl'];
+    let notesSizeIdx = 1;
+    let editingNotes = false;
 
     const overlay = document.createElement('div');
     overlay.className = 'ppt-present-overlay';
+    overlay.id = 'ppt-present-overlay';
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', t('ppt.presenter.title'));
+
+    const updateTimerDisplays = () => {
+      const totalEl = overlay.querySelector('#ppt-pres-timer-total');
+      const slideEl = overlay.querySelector('#ppt-pres-timer-slide');
+      if (totalEl) totalEl.textContent = formatDurationMmSs(totalSeconds);
+      if (slideEl) slideEl.textContent = formatDurationMmSs(slideSeconds);
+    };
+
+    const goToSlide = (nextIdx) => {
+      const clamped = Math.max(0, Math.min(slides.length - 1, nextIdx));
+      if (clamped === curIdx) return;
+      curIdx = clamped;
+      slideSeconds = 0;
+      editingNotes = false;
+      this.activeSlideNumber = curIdx + 1;
+      renderSlide();
+    };
+
+    const savePresenterNotes = async () => {
+      const editor = overlay.querySelector('#ppt-pres-notes-textarea');
+      if (!editor) return;
+      const nextNotes = editor.value;
+      const targetSlide = slides[curIdx];
+      const saveBtn = overlay.querySelector('[data-pres="save-notes"]');
+      if (saveBtn) saveBtn.disabled = true;
+
+      try {
+        const res = await fetch('/api/ppt/edit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: this.workspaceId,
+            branchId: this.branchId,
+            documentId: this.documentId,
+            slideNumber: targetSlide.slideNumber,
+            notesText: nextNotes,
+            author: 'human:studio'
+          })
+        });
+        const payload = await res.json();
+        if (!res.ok) {
+          this.onToast(t('wb.toast.failed', { error: payload?.error || res.status }), 'error');
+          return;
+        }
+        targetSlide.notes = nextNotes;
+        if (payload.track?.projection) {
+          this.projection = payload.track.projection;
+          if (this.projection.slides?.[curIdx]) {
+            slides[curIdx] = this.projection.slides[curIdx];
+          }
+        }
+        editingNotes = false;
+        this.onToast(t('ppt.presenter.notesSaved'), 'success');
+        await this.onMutated(payload);
+        renderSlide();
+      } catch (err) {
+        this.onToast(t('wb.toast.failed', { error: err?.message || 'network' }), 'error');
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    };
+
+    const toggleFullscreen = async () => {
+      try {
+        if (!document.fullscreenElement) {
+          await overlay.requestFullscreen?.();
+        } else {
+          await document.exitFullscreen?.();
+        }
+      } catch {
+        // Headless or browser-blocked fullscreen safely falls back to fixed full-viewport overlay
+      }
+    };
 
     const renderSlide = () => {
       const s = slides[curIdx];
-      const ratio = (this.projection.slideWidthPt || 960) / Math.max(1, this.projection.slideHeightPt || 540);
+      const nextSlide = curIdx < slides.length - 1 ? slides[curIdx + 1] : null;
       const slideWidthPt = this.projection.slideWidthPt || 960;
       const bgStyle = this._buildStageBgStyle(s);
       const shapesHtml = this._buildStageShapesHtml(s, slideWidthPt, null, false);
 
-      overlay.innerHTML = `
-        <div class="ppt-present-stage-wrap">
-          <div class="ppt-slide-stage ppt-present-stage" style="aspect-ratio:${ratio.toFixed(4)};${bgStyle}">
-            ${shapesHtml}
+      const nextPreviewHtml = nextSlide
+        ? `
+          <div class="ppt-pres-next-stage-wrap">
+            <div class="ppt-slide-stage ppt-pres-next-stage" data-next-slide="${nextSlide.slideNumber}">
+              ${this._buildStageShapesHtml(nextSlide, slideWidthPt, null, false)}
+            </div>
           </div>
+          <div class="ppt-pres-next-title">#${nextSlide.slideNumber} · ${escapeHtml(nextSlide.title || `Slide ${nextSlide.slideNumber}`)}</div>
+        `
+        : `<div class="ppt-pres-end-card">${escapeHtml(t('ppt.presenter.endOfDeck'))}</div>`;
+
+      const notesText = s.notes || '';
+      const notesSizeClass = fontSizeClasses[notesSizeIdx] || 'ppt-notes-sz-md';
+
+      overlay.classList.toggle('is-console', consoleMode);
+      overlay.classList.toggle('is-audience', !consoleMode);
+
+      overlay.innerHTML = `
+        <div class="ppt-pres-workspace">
+          <div class="ppt-pres-primary">
+            <div class="ppt-pres-header">
+              <div class="ppt-pres-title-group">
+                <span class="ppt-pres-badge">${escapeHtml(t('ppt.presenter.title'))}</span>
+                <span class="ppt-pres-slide-title">#${s.slideNumber} · ${escapeHtml(s.title || `Slide ${s.slideNumber}`)}</span>
+              </div>
+              <div class="ppt-pres-header-actions">
+                <button type="button" class="ppt-present-btn${consoleMode ? ' active' : ''}" data-pres="toggle-console">${escapeHtml(consoleMode ? t('ppt.presenter.audienceView') : t('ppt.presenter.consoleView'))}</button>
+                <button type="button" class="ppt-present-btn" data-pres="fullscreen">${escapeHtml(t('ppt.presenter.fullscreen'))}</button>
+                <button type="button" class="ppt-present-btn${blackout ? ' active' : ''}" data-pres="blackout">${escapeHtml(t('ppt.presenter.blackout'))}</button>
+                <button type="button" class="ppt-present-btn exit" data-pres="exit">${escapeHtml(t('ppt.presentExit'))}</button>
+              </div>
+            </div>
+
+            <div class="ppt-present-stage-wrap">
+              <div class="ppt-slide-stage ppt-present-stage" id="ppt-present-stage-canvas">
+                ${shapesHtml}
+              </div>
+            </div>
+
+            <div class="ppt-present-bar">
+              <button type="button" class="ppt-present-btn" data-pres="prev"${curIdx === 0 ? ' disabled' : ''}>‹</button>
+              <span class="ppt-present-counter" id="ppt-pres-counter">${curIdx + 1} / ${slides.length}</span>
+              <button type="button" class="ppt-present-btn" data-pres="next"${curIdx === slides.length - 1 ? ' disabled' : ''}>›</button>
+              <span class="ppt-pres-shortcuts">${escapeHtml(t('ppt.presenter.shortcutsHint'))}</span>
+            </div>
+          </div>
+
+          ${consoleMode ? `
+            <aside class="ppt-pres-sidebar" aria-label="${escapeHtml(t('ppt.presenter.consoleView'))}">
+              <div class="ppt-pres-card ppt-pres-timer-card">
+                <div class="ppt-pres-timers-grid">
+                  <div class="ppt-pres-timer-box">
+                    <span class="ppt-pres-timer-label">${escapeHtml(t('ppt.presenter.timerTotal'))}</span>
+                    <span class="ppt-pres-timer-val tabular-nums" id="ppt-pres-timer-total">${formatDurationMmSs(totalSeconds)}</span>
+                  </div>
+                  <div class="ppt-pres-timer-box">
+                    <span class="ppt-pres-timer-label">${escapeHtml(t('ppt.presenter.timerSlide'))}</span>
+                    <span class="ppt-pres-timer-val tabular-nums" id="ppt-pres-timer-slide">${formatDurationMmSs(slideSeconds)}</span>
+                  </div>
+                </div>
+                <div class="ppt-pres-timer-actions">
+                  <button type="button" class="ppt-present-btn${timerRunning ? ' active' : ''}" data-pres="timer-toggle">${escapeHtml(timerRunning ? t('ppt.presenter.timerPause') : t('ppt.presenter.timerStart'))}</button>
+                  <button type="button" class="ppt-present-btn" data-pres="timer-reset">${escapeHtml(t('ppt.presenter.timerReset'))}</button>
+                </div>
+              </div>
+
+              <div class="ppt-pres-card ppt-pres-next-card">
+                <div class="ppt-pres-card-head">
+                  <span class="ppt-pres-card-title">${escapeHtml(t('ppt.presenter.nextSlide'))}</span>
+                </div>
+                ${nextPreviewHtml}
+              </div>
+
+              <div class="ppt-pres-card ppt-pres-notes-card">
+                <div class="ppt-pres-card-head">
+                  <span class="ppt-pres-card-title">${escapeHtml(t('ppt.presenter.teleprompter'))}</span>
+                  <div class="ppt-pres-notes-tools">
+                    <button type="button" class="ppt-present-btn ppt-pres-mini-btn" data-pres="font-dec" title="${escapeHtml(t('ppt.presenter.fontSmaller'))}"${notesSizeIdx === 0 ? ' disabled' : ''}>A-</button>
+                    <button type="button" class="ppt-present-btn ppt-pres-mini-btn" data-pres="font-inc" title="${escapeHtml(t('ppt.presenter.fontLarger'))}"${notesSizeIdx === fontSizeClasses.length - 1 ? ' disabled' : ''}>A+</button>
+                    ${editingNotes
+                      ? `<button type="button" class="ppt-present-btn active ppt-pres-mini-btn" data-pres="save-notes">${escapeHtml(t('ppt.presenter.saveNotes'))}</button>`
+                      : `<button type="button" class="ppt-present-btn ppt-pres-mini-btn" data-pres="edit-notes">${escapeHtml(t('ppt.presenter.editNotes'))}</button>`}
+                  </div>
+                </div>
+                ${editingNotes
+                  ? `<textarea id="ppt-pres-notes-textarea" class="ppt-pres-notes-textarea ${notesSizeClass}" placeholder="${escapeHtml(t('ppt.notesEmpty'))}">${escapeHtml(notesText)}</textarea>`
+                  : `<div id="ppt-pres-notes-body" class="ppt-pres-notes-body ${notesSizeClass}">${escapeHtml(notesText || t('ppt.notesEmpty'))}</div>`}
+              </div>
+            </aside>
+          ` : ''}
         </div>
-        ${showNotes ? `<div class="ppt-present-notes">${escapeHtml(s.notes || t('ppt.notesEmpty'))}</div>` : ''}
-        <div class="ppt-present-bar">
-          <button type="button" class="ppt-present-btn" data-pres="prev"${curIdx === 0 ? ' disabled' : ''}>‹</button>
-          <span class="ppt-present-counter">${curIdx + 1} / ${slides.length}</span>
-          <button type="button" class="ppt-present-btn" data-pres="next"${curIdx === slides.length - 1 ? ' disabled' : ''}>›</button>
-          <button type="button" class="ppt-present-btn${showNotes ? ' active' : ''}" data-pres="notes">${escapeHtml(t('ppt.presentNotes'))}</button>
-          <button type="button" class="ppt-present-btn exit" data-pres="exit">${escapeHtml(t('ppt.presentExit'))}</button>
-        </div>
+
+        ${blackout ? `<div class="ppt-pres-blackout" data-pres="unblackout"><span>${escapeHtml(t('ppt.presenter.blackoutHint'))}</span></div>` : ''}
       `;
 
-      overlay.querySelector('[data-pres="prev"]')?.addEventListener('click', () => {
-        if (curIdx > 0) { curIdx--; renderSlide(); }
-      });
-      overlay.querySelector('[data-pres="next"]')?.addEventListener('click', () => {
-        if (curIdx < slides.length - 1) { curIdx++; renderSlide(); }
-      });
-      overlay.querySelector('[data-pres="notes"]')?.addEventListener('click', () => {
-        showNotes = !showNotes;
+      // Apply slide background via DOM style property (not inline HTML style attribute)
+      const stageCanvas = overlay.querySelector('#ppt-present-stage-canvas');
+      if (stageCanvas && bgStyle) {
+        const bgHex = sanitizeHex6(s.backgroundColorHex);
+        if (bgHex) stageCanvas.style.backgroundColor = bgHex;
+      }
+      const nextStageEl = overlay.querySelector('.ppt-pres-next-stage');
+      if (nextStageEl && nextSlide) {
+        const nextBg = sanitizeHex6(nextSlide.backgroundColorHex);
+        if (nextBg) nextStageEl.style.backgroundColor = nextBg;
+        nextStageEl.addEventListener('click', () => goToSlide(curIdx + 1));
+      }
+
+      overlay.querySelector('[data-pres="prev"]')?.addEventListener('click', () => goToSlide(curIdx - 1));
+      overlay.querySelector('[data-pres="next"]')?.addEventListener('click', () => goToSlide(curIdx + 1));
+      overlay.querySelector('[data-pres="toggle-console"]')?.addEventListener('click', () => {
+        consoleMode = !consoleMode;
         renderSlide();
       });
+      overlay.querySelector('[data-pres="fullscreen"]')?.addEventListener('click', () => void toggleFullscreen());
+      overlay.querySelector('[data-pres="blackout"]')?.addEventListener('click', () => {
+        blackout = !blackout;
+        renderSlide();
+      });
+      overlay.querySelector('[data-pres="unblackout"]')?.addEventListener('click', () => {
+        blackout = false;
+        renderSlide();
+      });
+      overlay.querySelector('[data-pres="timer-toggle"]')?.addEventListener('click', () => {
+        timerRunning = !timerRunning;
+        renderSlide();
+      });
+      overlay.querySelector('[data-pres="timer-reset"]')?.addEventListener('click', () => {
+        totalSeconds = 0;
+        slideSeconds = 0;
+        updateTimerDisplays();
+      });
+      overlay.querySelector('[data-pres="font-dec"]')?.addEventListener('click', () => {
+        if (notesSizeIdx > 0) {
+          notesSizeIdx--;
+          renderSlide();
+        }
+      });
+      overlay.querySelector('[data-pres="font-inc"]')?.addEventListener('click', () => {
+        if (notesSizeIdx < fontSizeClasses.length - 1) {
+          notesSizeIdx++;
+          renderSlide();
+        }
+      });
+      overlay.querySelector('[data-pres="edit-notes"]')?.addEventListener('click', () => {
+        editingNotes = true;
+        renderSlide();
+        overlay.querySelector('#ppt-pres-notes-textarea')?.focus();
+      });
+      overlay.querySelector('[data-pres="save-notes"]')?.addEventListener('click', () => void savePresenterNotes());
       overlay.querySelector('[data-pres="exit"]')?.addEventListener('click', () => this.closePresentationMode());
     };
 
     this._presentKeyHandler = (e) => {
+      const targetTag = e.target?.tagName;
+      const isEditingInput = targetTag === 'TEXTAREA' || targetTag === 'INPUT';
       if (e.key === 'Escape') {
-        this.closePresentationMode();
-      } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
-        if (curIdx < slides.length - 1) { curIdx++; renderSlide(); }
+        if (blackout) {
+          blackout = false;
+          renderSlide();
+        } else if (isEditingInput) {
+          editingNotes = false;
+          renderSlide();
+        } else {
+          this.closePresentationMode();
+        }
+        return;
+      }
+      if (isEditingInput) return;
+
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault();
+        goToSlide(curIdx + 1);
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        if (curIdx > 0) { curIdx--; renderSlide(); }
+        e.preventDefault();
+        goToSlide(curIdx - 1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        goToSlide(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        goToSlide(slides.length - 1);
+      } else if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        blackout = !blackout;
+        renderSlide();
       }
     };
+
+    this._presentTimerId = window.setInterval(() => {
+      if (!timerRunning) return;
+      totalSeconds++;
+      slideSeconds++;
+      updateTimerDisplays();
+    }, 1000);
 
     document.addEventListener('keydown', this._presentKeyHandler);
     document.body.appendChild(overlay);
     this._presentOverlay = overlay;
     renderSlide();
+    // Attempt Fullscreen API gracefully without failing if blocked in headless/sandbox environments
+    try {
+      const maybePromise = overlay.requestFullscreen?.();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
+    } catch { /* fallback to fixed overlay */ }
   }
 
   closePresentationMode() {
+    if (this._presentTimerId) {
+      clearInterval(this._presentTimerId);
+      this._presentTimerId = null;
+    }
     if (this._presentKeyHandler) {
       document.removeEventListener('keydown', this._presentKeyHandler);
       this._presentKeyHandler = null;
     }
+    if (this._presentFullscreenHandler) {
+      document.removeEventListener('fullscreenchange', this._presentFullscreenHandler);
+      this._presentFullscreenHandler = null;
+    }
+    if (document.fullscreenElement && this._presentOverlay && document.fullscreenElement === this._presentOverlay) {
+      try {
+        document.exitFullscreen?.().catch?.(() => {});
+      } catch { /* ignore */ }
+    }
     if (this._presentOverlay) {
       this._presentOverlay.remove();
       this._presentOverlay = null;
+      if (this.projection) {
+        this.render(this.projection);
+      }
+    }
+  }
+
+  async applyMasterThemePreset(presetId, overrides = {}) {
+    if (this._themeApplying) return null;
+    this._themeApplying = true;
+    try {
+      const body = {
+        workspaceId: this.workspaceId,
+        branchId: this.branchId,
+        documentId: this.documentId,
+        action: presetId ? 'apply_preset' : 'set_custom',
+        presetId: presetId || undefined,
+        applyToSlides: true,
+        author: 'human:studio',
+        ...overrides
+      };
+      const res = await fetch('/api/ppt/theme', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        this.onTrace('ppt.theme.err', payload);
+        this.onToast(t('wb.toast.failed', { error: payload?.error || res.status }), 'error');
+        return null;
+      }
+
+      if (presetId) {
+        this.selectedMasterPalette = presetId;
+        const presetCfg = MASTER_PALETTE_PRESETS[presetId];
+        if (presetCfg) {
+          this.selectedMasterFont = `${presetCfg.majorFont} / ${presetCfg.minorFont}`;
+        }
+      }
+
+      this.onTrace('ppt.theme.apply', {
+        presetId: payload.result?.appliedPresetId,
+        slidesUpdated: payload.result?.slidesUpdated
+      });
+
+      if (payload.track?.projection) {
+        this.render(payload.track.projection);
+      }
+
+      if (presetId) {
+        const label = t(`ppt.theme.preset.${presetId}`);
+        this.onToast(t('ppt.theme.applied', { name: label, count: payload.result?.slidesUpdated ?? 0 }), 'success');
+      } else if (overrides.majorFont || overrides.minorFont) {
+        this.onToast(t('ppt.theme.fontSaved', { name: `${overrides.majorFont || ''} / ${overrides.minorFont || ''}` }), 'success');
+      }
+
+      await this.onMutated(payload);
+      return payload;
+    } finally {
+      this._themeApplying = false;
     }
   }
 
@@ -1225,54 +1595,21 @@ export class PptDeckViewer {
       this.onToast(t('ppt.master.layoutSelected', { name: nextLayout }), 'success');
     });
 
-    this.container.querySelector('#ppt-master-font-select')?.addEventListener('change', (e) => {
+    this.container.querySelectorAll('[data-theme-preset]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const presetId = btn.getAttribute('data-theme-preset');
+        if (!presetId) return;
+        await this.applyMasterThemePreset(presetId);
+      });
+    });
+
+    this.container.querySelector('#ppt-master-font-select')?.addEventListener('change', async (e) => {
       const nextFont = e.target.value;
       this.selectedMasterFont = nextFont || null;
-      this.render(this.projection);
-      this.onToast(t('ppt.master.fontApplied', { name: nextFont }), 'success');
-    });
-
-    this.container.querySelector('#ppt-master-palette-select')?.addEventListener('change', (e) => {
-      const nextPalette = e.target.value || 'deck';
-      this.selectedMasterPalette = nextPalette;
-      const preset = MASTER_PALETTE_PRESETS[nextPalette];
-      const label = preset ? t(preset.labelKey) : t('ppt.master.paletteDeck');
-      this.render(this.projection);
-      this.onToast(t('ppt.master.paletteSwitched', { name: label }), 'success');
-    });
-
-    this.container.querySelector('#btn-ppt-apply-palette')?.addEventListener('click', async () => {
-      const scheme = this._getActiveThemeColorScheme();
-      const colors = ['accent1', 'accent2', 'accent3', 'dk1'].map((k) => sanitizeHex6(scheme[k])).filter(Boolean);
-      const targets = (slide.shapes ?? []).filter((s) => s.kind !== 'image' && s.kind !== 'chart');
-      if (colors.length === 0 || targets.length === 0) return;
-      let count = 0;
-      for (let i = 0; i < targets.length; i++) {
-        const sh = targets[i];
-        const hasFill = Boolean(sanitizeHex6(sh.fillColorHex ?? sh.fillHex));
-        if (hasFill || sh.kind === 'shape') {
-          const fillHex = colors[count % colors.length];
-          const ok = await this._callShapeApi({
-            slideNumber: slide.slideNumber,
-            action: 'style',
-            shapeId: sh.shapeId,
-            fillColorHex: fillHex,
-            textColorHex: pickReadableTextHex(fillHex)
-          }, 'ppt.master.applyPalette');
-          if (ok) count++;
-        } else if (sh.kind === 'textbox') {
-          const ok = await this._callShapeApi({
-            slideNumber: slide.slideNumber,
-            action: 'style',
-            shapeId: sh.shapeId,
-            textColorHex: i === 0 ? colors[0] : (sanitizeHex6(scheme.dk1) || '#0F172A')
-          }, 'ppt.master.applyPalette');
-          if (ok) count++;
-        }
-      }
-      const preset = MASTER_PALETTE_PRESETS[this.selectedMasterPalette];
-      const label = preset ? t(preset.labelKey) : t('ppt.master.paletteDeck');
-      this.onToast(t('ppt.master.paletteApplied', { name: label, count }), 'success');
+      const parts = String(nextFont || '').split('/').map((s) => s.trim()).filter(Boolean);
+      const majorFont = parts[0] || 'Microsoft YaHei';
+      const minorFont = parts[1] || majorFont;
+      await this.applyMasterThemePreset(null, { majorFont, minorFont });
     });
 
     this.container.querySelectorAll('[data-master-color]').forEach((btn) => {

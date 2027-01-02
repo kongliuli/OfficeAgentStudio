@@ -93,7 +93,7 @@ try {
   }
   console.log(`[3/4] skills catalog -> OK (${skillList.length} skills)`);
 
-  // Verify unified /mcp (51 tools) and all 4 isolated product endpoints (16/17/19/17)
+  // Verify unified /mcp (56 tools) and all 4 isolated product endpoints (19/17/19/19)
   const init = await postMcp('/mcp', 'initialize', {
     protocolVersion: STUDIO_METADATA.mcpProtocolVersion,
     capabilities: {},
@@ -120,7 +120,7 @@ try {
     }
   }
 
-  console.log(`[4/4] MCP initialize + tools/list -> OK (/mcp=${totalCount}, excel=16, word=17, pdf=19, ppt=17)`);
+  console.log(`[4/4] MCP initialize + tools/list -> OK (/mcp=${totalCount}, excel=19, word=17, pdf=19, ppt=19)`);
 } finally {
   await terminateProcess(host);
   host.stderr?.destroy();

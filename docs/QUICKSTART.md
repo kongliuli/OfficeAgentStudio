@@ -41,7 +41,7 @@ The host creates its local `.officegit` data directory beside the content root (
 
 ## 3. Connect an MCP Client
 
-Connect directly over Streamable HTTP to `/mcp/excel` (16 tools), `/mcp/word` (17 tools), `/mcp/pdf` (16 tools), or `/mcp/ppt` (17 tools), or use `/mcp` (48 tools) on `Studio.Host`. The `--stdio` proxy forwards JSON-RPC requests to the local HTTP endpoint. See `docs/agent-integration.md` for Magpie, Cursor, and Claude Desktop snippets.
+Connect directly over Streamable HTTP to `/mcp/excel` (19 tools), `/mcp/word` (17 tools), `/mcp/pdf` (19 tools), or `/mcp/ppt` (19 tools), or use `/mcp` (56 tools) on `Studio.Host`. The `--stdio` proxy forwards JSON-RPC requests to the local HTTP endpoint. See `docs/agent-integration.md` for Magpie, Cursor, and Claude Desktop snippets.
 
 ## 4. Run Automated Verification & Release Smoke
 

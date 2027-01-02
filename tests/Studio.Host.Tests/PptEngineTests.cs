@@ -119,7 +119,7 @@ public sealed class PptEngineTests : IDisposable
         // Verify dynamic tool counts with PPT registered
         var registry = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry();
         var pptOnly = registry.GetToolsForKinds(["ppt"]);
-        Assert.Equal(17, pptOnly.Count);
+        Assert.Equal(19, pptOnly.Count);
         var pptNames = pptOnly.Select(t => t!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("ppt_inspect_deck", pptNames);
         Assert.Contains("ppt_read_slide", pptNames);
@@ -132,10 +132,12 @@ public sealed class PptEngineTests : IDisposable
         Assert.Contains("ppt_manage_shapes", pptNames);
         Assert.Contains("ppt_manage_media", pptNames);
         Assert.Contains("ppt_manage_tables_and_charts", pptNames);
+        Assert.Contains("ppt_manage_theme", pptNames);
+        Assert.Contains("ppt_generate_deck_from_outline", pptNames);
         Assert.Contains("skill_list", pptNames);
 
-        Assert.Equal(30, registry.GetToolsForKinds(["pdf", "ppt"]).Count);
-        Assert.Equal(54, registry.GetToolsForKinds(null).Count);
+        Assert.Equal(32, registry.GetToolsForKinds(["pdf", "ppt"]).Count);
+        Assert.Equal(56, registry.GetToolsForKinds(null).Count);
 
         var dataDir = Path.Combine(_tempRoot, "ppt-data");
         var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(dataDir, "hot.db"));

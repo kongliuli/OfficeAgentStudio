@@ -174,9 +174,9 @@ public sealed class PdfInspectorTests : IDisposable
         Assert.Contains("excel_apply_edits", splitNames);
         Assert.DoesNotContain("word_propose_edit", splitNames);
 
-        Assert.Equal(54, registry.GetToolsForKinds(null).Count);
-        Assert.Equal(54, registry.GetToolsForKinds([]).Count);
-        Assert.Equal(54, registry.GetToolsForKinds(["all"]).Count);
+        Assert.Equal(56, registry.GetToolsForKinds(null).Count);
+        Assert.Equal(56, registry.GetToolsForKinds([]).Count);
+        Assert.Equal(56, registry.GetToolsForKinds(["all"]).Count);
     }
 
     private static void CreateTestPdfWithHiddenText(string path)

@@ -77,6 +77,36 @@ public sealed record PptTableOrChartHttpRequest(
     string? Author = null,
     string? CommitMessage = null);
 
+public sealed record PptManageThemeHttpRequest(
+    string WorkspaceId,
+    string BranchId,
+    string DocumentId,
+    string? Action = "apply_preset",
+    string? PresetId = null,
+    string? ThemeName = null,
+    IReadOnlyDictionary<string, string>? CustomColorScheme = null,
+    string? MajorFont = null,
+    string? MinorFont = null,
+    bool ApplyToSlides = true,
+    string? Author = null,
+    string? CommitMessage = null);
+
+public sealed record PptGenerateFromOutlineHttpRequest(
+    string WorkspaceId,
+    string BranchId,
+    string DocumentId,
+    string SourceText,
+    string? DeckTitle = null,
+    string? Subtitle = null,
+    string? ThemePresetId = null,
+    bool IncludeAgenda = true,
+    bool IncludeSummary = true,
+    bool GenerateNotes = true,
+    bool ReplaceExisting = true,
+    int MaxSlides = 12,
+    string? Author = null,
+    string? CommitMessage = null);
+
 public static class PptDeepEndpoints
 {
     public static IEndpointRouteBuilder MapPptDeepEndpoints(this IEndpointRouteBuilder app)
@@ -244,6 +274,104 @@ public static class PptDeepEndpoints
                         new { documentId = req.DocumentId, projection = track.Projection, focusSlide = req.SlideNumber, focusShapeId = result.TargetId },
                         ct);
                 }
+
+                return Results.Ok(new { result, track });
+            }
+            catch (Exception ex) when (ex is ArgumentException or ArgumentOutOfRangeException or KeyNotFoundException or InvalidOperationException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapGet("/api/ppt/theme", async (
+            string? documentId,
+            PptDocumentStore pptStore,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var docId = string.IsNullOrWhiteSpace(documentId) ? "deck-q4-01" : documentId;
+                var result = await pptStore.GetThemeAsync(docId, ct);
+                return Results.Ok(result);
+            }
+            catch (Exception ex) when (ex is ArgumentException or ArgumentOutOfRangeException or KeyNotFoundException or InvalidOperationException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPost("/api/ppt/theme", async (
+            PptManageThemeHttpRequest req,
+            PptDocumentStore pptStore,
+            CanvasRpcBridge bridge,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var (result, track) = await pptStore.ManageThemeAndTrackAsync(
+                    req.WorkspaceId,
+                    req.BranchId,
+                    req.DocumentId,
+                    new PptManageThemeRequest(
+                        string.IsNullOrWhiteSpace(req.Action) ? "apply_preset" : req.Action!,
+                        req.PresetId,
+                        req.ThemeName,
+                        req.CustomColorScheme,
+                        req.MajorFont,
+                        req.MinorFont,
+                        req.ApplyToSlides,
+                        req.Author ?? "human:studio"),
+                    req.CommitMessage,
+                    ct);
+
+                if (track is not null)
+                {
+                    await bridge.TryPushEventAsync(
+                        req.WorkspaceId,
+                        "ppt_render_deck",
+                        new { documentId = req.DocumentId, projection = track.Projection },
+                        ct);
+                }
+
+                return Results.Ok(new { result, track });
+            }
+            catch (Exception ex) when (ex is ArgumentException or ArgumentOutOfRangeException or KeyNotFoundException or InvalidOperationException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPost("/api/ppt/generate-from-outline", async (
+            PptGenerateFromOutlineHttpRequest req,
+            PptDocumentStore pptStore,
+            CanvasRpcBridge bridge,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var (result, track) = await pptStore.GenerateDeckFromOutlineAndTrackAsync(
+                    req.WorkspaceId,
+                    req.BranchId,
+                    req.DocumentId,
+                    new PptGenerateDeckFromOutlineRequest(
+                        req.SourceText,
+                        req.DeckTitle,
+                        req.Subtitle,
+                        req.ThemePresetId,
+                        req.IncludeAgenda,
+                        req.IncludeSummary,
+                        req.GenerateNotes,
+                        req.ReplaceExisting,
+                        req.MaxSlides,
+                        req.Author ?? "human:studio"),
+                    req.CommitMessage,
+                    ct);
+
+                await bridge.TryPushEventAsync(
+                    req.WorkspaceId,
+                    "ppt_render_deck",
+                    new { documentId = req.DocumentId, projection = track.Projection, focusSlide = 1 },
+                    ct);
 
                 return Results.Ok(new { result, track });
             }

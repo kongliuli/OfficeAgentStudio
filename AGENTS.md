@@ -23,7 +23,7 @@
 ## 标准验证门禁
 
 ```bash
-# 跨平台一键全量回归门禁（Docs-Sync/硬编码路径检查 + 79 项 xUnit + 10 项 Studio.Web.Core 静态审计 + Excel Bridge + stdio + 发布与四产品冒烟）
+# 跨平台一键全量回归门禁（Docs-Sync/硬编码路径检查 + 106 项 xUnit + 12 项 Studio.Web.Core 静态审计 + 17 项 Excel Bridge + stdio + 发布与四产品冒烟）
 node scripts/regression-gate.mjs --clean
 ```
 

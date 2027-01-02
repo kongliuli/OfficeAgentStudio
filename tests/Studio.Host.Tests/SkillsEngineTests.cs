@@ -194,7 +194,7 @@ public sealed class SkillsEngineTests : IDisposable
 
         var names = all.Select(s => s.Metadata.Name).OrderBy(n => n, StringComparer.Ordinal).ToList();
         Assert.Equal<string>(
-            ["excel-formula-and-pivot-analyst", "excel-sheet-organizer", "pdf-contract-review", "pdf-deep-analysis", "ppt-deck-builder", "ppt-polish-and-audit", "word-contract-redline", "word-report-formatter"],
+            ["excel-formula-and-pivot-analyst", "excel-sheet-organizer", "pdf-contract-review", "pdf-deep-analysis", "ppt-deck-builder", "ppt-outline-to-deck", "ppt-polish-and-audit", "word-contract-redline", "word-report-formatter"],
             names);
 
         var pdfAnalysis = catalog.LoadSkill("pdf-deep-analysis");
@@ -214,6 +214,12 @@ public sealed class SkillsEngineTests : IDisposable
         var deckBuilder = catalog.LoadSkill("ppt-deck-builder");
         Assert.Equal(16, deckBuilder.Metadata.MaxRounds);
         Assert.Contains("ppt_audit_layout", deckBuilder.Metadata.RecommendedTools);
+
+        var outlineToDeck = catalog.LoadSkill("ppt-outline-to-deck");
+        Assert.Equal("builtin", outlineToDeck.Source);
+        Assert.Equal(16, outlineToDeck.Metadata.MaxRounds);
+        Assert.Contains("ppt_generate_deck_from_outline", outlineToDeck.Metadata.RecommendedTools);
+        Assert.Contains("ppt_manage_theme", outlineToDeck.Metadata.RecommendedTools);
 
         var polish = catalog.LoadSkill("ppt-polish-and-audit");
         Assert.Equal(14, polish.Metadata.MaxRounds);

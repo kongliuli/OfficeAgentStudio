@@ -17,6 +17,8 @@
                          Link="skills/builtin/ppt-deck-builder/%(RecursiveDir)%(Filename)%(Extension)" />
     <ProductSkillContent Include="..\..\Studio.Core\Skills\builtin\ppt-polish-and-audit\**\*"
                          Link="skills/builtin/ppt-polish-and-audit/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProductSkillContent Include="..\..\Studio.Core\Skills\builtin\ppt-outline-to-deck\**\*"
+                         Link="skills/builtin/ppt-outline-to-deck/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

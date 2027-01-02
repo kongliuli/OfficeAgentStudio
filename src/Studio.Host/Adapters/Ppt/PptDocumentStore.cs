@@ -581,6 +581,121 @@ public sealed class PptDocumentStore
         }
     }
 
+    public async Task<PptManageThemeResult> GetThemeAsync(string documentId, CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePptxPath(documentId);
+        return _engine.GetTheme(path);
+    }
+
+    public async Task<(PptManageThemeResult Result, PptMutationTrackReceipt? Track)> ManageThemeAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        PptManageThemeRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePptxPath(documentId);
+
+        if (string.Equals(request.Action, "get", StringComparison.OrdinalIgnoreCase))
+        {
+            return (_engine.GetTheme(path), null);
+        }
+
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _engine.ManageTheme(staging, request);
+            var themeLabel = result.AppliedPresetId ?? result.Theme.ThemeName ?? "Custom";
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"切换母版主题为「{themeLabel}」（更新 {result.SlidesUpdated} 页）"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author,
+                message,
+                new
+                {
+                    tool = "ppt_manage_theme",
+                    result.Action,
+                    result.AppliedPresetId,
+                    majorFont = result.Theme.MajorFont,
+                    minorFont = result.Theme.MinorFont,
+                    result.SlidesUpdated
+                },
+                forceKeyframe: false,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            InvalidateCachesForDocument(documentId);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
+    public async Task<(PptGenerateDeckFromOutlineResult Result, PptMutationTrackReceipt Track)> GenerateDeckFromOutlineAndTrackAsync(
+        string workspaceId,
+        string branchId,
+        string documentId,
+        PptGenerateDeckFromOutlineRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePptxPath(documentId);
+        var staging = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(path, staging, overwrite: true);
+            var result = _engine.GenerateDeckFromOutline(staging, request);
+            var message = string.IsNullOrWhiteSpace(commitMessage)
+                ? $"基于大纲一键生成《{result.DeckTitle}》（共 {result.GeneratedSlideCount} 页 · 主题 {result.AppliedThemeId}）"
+                : commitMessage;
+
+            var track = await RecordTracksLockedAsync(
+                workspaceId,
+                branchId,
+                documentId,
+                staging,
+                string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author,
+                message,
+                new
+                {
+                    tool = "ppt_generate_deck_from_outline",
+                    result.DeckTitle,
+                    result.AppliedThemeId,
+                    result.GeneratedSlideCount,
+                    result.SlideCount,
+                    result.LayoutWarningCount
+                },
+                forceKeyframe: true,
+                ct);
+
+            File.Move(staging, path, overwrite: true);
+            InvalidateCachesForDocument(documentId);
+            return (result, track);
+        }
+        catch
+        {
+            DocumentIdGuard.TryDeleteFile(staging);
+            throw;
+        }
+    }
+
     private void InvalidateCachesForDocument(string documentId)
     {
         _projectionCache.TryRemove(documentId, out _);

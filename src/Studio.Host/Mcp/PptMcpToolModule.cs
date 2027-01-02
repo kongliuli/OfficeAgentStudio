@@ -10,7 +10,7 @@ using Studio.Host.Adapters.Ppt;
 namespace Studio.Host.Mcp;
 
 /// <summary>
-/// PowerPoint MCP tool module providing all 11 PPT tools (7 base + 4 deep PPT tools) for the <c>/mcp/ppt</c> suite.
+/// PowerPoint MCP tool module providing all 13 PPT tools (7 base + 6 deep PPT tools) for the <c>/mcp/ppt</c> suite.
 /// </summary>
 public sealed class PptMcpToolModule : IMcpToolModule
 {
@@ -28,7 +28,9 @@ public sealed class PptMcpToolModule : IMcpToolModule
         "ppt_create_slide",
         "ppt_manage_shapes",
         "ppt_manage_media",
-        "ppt_manage_tables_and_charts"
+        "ppt_manage_tables_and_charts",
+        "ppt_manage_theme",
+        "ppt_generate_deck_from_outline"
     };
 
     private readonly PptDocumentStore _pptStore;
@@ -285,6 +287,84 @@ public sealed class PptMcpToolModule : IMcpToolModule
                     commit_id = track?.HotCommitId,
                     cold_commit_hash = track?.ColdCommitHash,
                     cold_committed = track?.ColdCommitted ?? false
+                });
+            }
+            case "ppt_manage_theme":
+            {
+                var action = McpToolResultHelper.GetOptionalString(args, "action", "get");
+                Dictionary<string, string>? customColors = null;
+                if (args.TryGetProperty("custom_color_scheme", out var ccProp) && ccProp.ValueKind == JsonValueKind.Object)
+                {
+                    customColors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var p in ccProp.EnumerateObject())
+                    {
+                        if (p.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Value.GetString()))
+                        {
+                            customColors[p.Name] = p.Value.GetString()!;
+                        }
+                    }
+                }
+
+                var req = new PptManageThemeRequest(
+                    Action: action,
+                    PresetId: McpToolResultHelper.GetNullableString(args, "preset_id"),
+                    ThemeName: McpToolResultHelper.GetNullableString(args, "theme_name"),
+                    CustomColorScheme: customColors,
+                    MajorFont: McpToolResultHelper.GetNullableString(args, "major_font"),
+                    MinorFont: McpToolResultHelper.GetNullableString(args, "minor_font"),
+                    ApplyToSlides: McpToolResultHelper.GetOptionalBool(args, "apply_to_slides") ?? true,
+                    Author: McpToolResultHelper.GetOptionalString(args, "author", "agent:mcp"));
+
+                var (result, track) = await _pptStore.ManageThemeAndTrackAsync(
+                    workspaceId, branchId, documentId, req, McpToolResultHelper.GetNullableString(args, "commit_message"), ct);
+
+                if (track is not null)
+                {
+                    await _bridge.TryPushEventAsync(
+                        workspaceId,
+                        "ppt_render_deck",
+                        new { documentId, projection = track.Projection },
+                        ct);
+                }
+
+                return McpToolResultHelper.OkResult(new
+                {
+                    result,
+                    commit_id = track?.HotCommitId,
+                    cold_commit_hash = track?.ColdCommitHash,
+                    cold_committed = track?.ColdCommitted ?? false
+                });
+            }
+            case "ppt_generate_deck_from_outline":
+            {
+                var sourceText = McpToolResultHelper.GetRequiredString(args, "source_text");
+                var req = new PptGenerateDeckFromOutlineRequest(
+                    SourceText: sourceText,
+                    DeckTitle: McpToolResultHelper.GetNullableString(args, "deck_title"),
+                    Subtitle: McpToolResultHelper.GetNullableString(args, "subtitle"),
+                    ThemePresetId: McpToolResultHelper.GetNullableString(args, "theme_preset_id"),
+                    IncludeAgenda: McpToolResultHelper.GetOptionalBool(args, "include_agenda") ?? true,
+                    IncludeSummary: McpToolResultHelper.GetOptionalBool(args, "include_summary") ?? true,
+                    GenerateNotes: McpToolResultHelper.GetOptionalBool(args, "generate_notes") ?? true,
+                    ReplaceExisting: McpToolResultHelper.GetOptionalBool(args, "replace_existing") ?? true,
+                    MaxSlides: McpToolResultHelper.GetOptionalInt(args, "max_slides") ?? 12,
+                    Author: McpToolResultHelper.GetOptionalString(args, "author", "agent:mcp"));
+
+                var (result, track) = await _pptStore.GenerateDeckFromOutlineAndTrackAsync(
+                    workspaceId, branchId, documentId, req, McpToolResultHelper.GetNullableString(args, "commit_message"), ct);
+
+                await _bridge.TryPushEventAsync(
+                    workspaceId,
+                    "ppt_render_deck",
+                    new { documentId, projection = track.Projection, focusSlide = 1 },
+                    ct);
+
+                return McpToolResultHelper.OkResult(new
+                {
+                    result,
+                    commit_id = track.HotCommitId,
+                    cold_commit_hash = track.ColdCommitHash,
+                    cold_committed = track.ColdCommitted
                 });
             }
             default:
@@ -862,6 +942,79 @@ public sealed class PptMcpToolModule : IMcpToolModule
             "commit_message": { "type": "string", "maxLength": 200 }
           },
           "required": ["workspace_id", "branch_id", "document_id", "slide_number", "action"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "ppt_manage_theme",
+        "title": "Read or Switch PPTX Master Theme (ColorScheme & FontScheme)",
+        "description": "Read the current ThemePart or apply a built-in professional theme preset (executive-blue, tech-cyber, emerald-finance, academic-serif, warm-amber, midnight-dark) or custom color/font scheme directly to the PPTX ThemePart (a:clrScheme / a:fontScheme) with optional slide harmonization and LayerFS commit tracking.",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspace_id": { "type": "string", "minLength": 1 },
+            "branch_id": { "type": "string", "minLength": 1 },
+            "document_id": { "type": "string", "minLength": 1 },
+            "action": { "type": "string", "enum": ["get", "apply_preset", "set_custom"], "default": "get" },
+            "preset_id": {
+              "type": "string",
+              "enum": ["executive-blue", "tech-cyber", "emerald-finance", "academic-serif", "warm-amber", "midnight-dark"]
+            },
+            "theme_name": { "type": "string" },
+            "custom_color_scheme": {
+              "type": "object",
+              "additionalProperties": { "type": "string" },
+              "description": "Optional color overrides keyed by dk1, lt1, dk2, lt2, accent1..accent6, hlink, folHlink."
+            },
+            "major_font": { "type": "string" },
+            "minor_font": { "type": "string" },
+            "apply_to_slides": { "type": "boolean", "default": true },
+            "author": { "type": "string", "default": "agent:mcp" },
+            "commit_message": { "type": "string", "maxLength": 200 }
+          },
+          "required": ["workspace_id", "branch_id", "document_id", "action"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "ppt_generate_deck_from_outline",
+        "title": "Generate Complete PPTX Deck From Markdown Outline or Long Document",
+        "description": "Parse a Markdown outline or long document text and generate a complete multi-slide presentation (cover, agenda, metric cards, two-column comparisons, native tables, bullet slides, summary) with automatic speaker notes and theme application in one atomic LayerFS version commit.",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspace_id": { "type": "string", "minLength": 1 },
+            "branch_id": { "type": "string", "minLength": 1 },
+            "document_id": { "type": "string", "minLength": 1 },
+            "source_text": { "type": "string", "minLength": 1, "description": "Markdown outline (# / ## / ### / bullets / KPI pairs / tables) or long-form document text." },
+            "deck_title": { "type": "string" },
+            "subtitle": { "type": "string" },
+            "theme_preset_id": {
+              "type": "string",
+              "enum": ["executive-blue", "tech-cyber", "emerald-finance", "academic-serif", "warm-amber", "midnight-dark"],
+              "default": "executive-blue"
+            },
+            "include_agenda": { "type": "boolean", "default": true },
+            "include_summary": { "type": "boolean", "default": true },
+            "generate_notes": { "type": "boolean", "default": true },
+            "replace_existing": { "type": "boolean", "default": true },
+            "max_slides": { "type": "integer", "minimum": 3, "maximum": 25, "default": 12 },
+            "author": { "type": "string", "default": "agent:mcp" },
+            "commit_message": { "type": "string", "maxLength": 200 }
+          },
+          "required": ["workspace_id", "branch_id", "document_id", "source_text"],
           "additionalProperties": false
         }
       }

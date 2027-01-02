@@ -19,7 +19,8 @@ public sealed record PptRichParagraph(
 public sealed record PptThemeInfo(
     IReadOnlyDictionary<string, string> ColorScheme,
     string? MajorFont,
-    string? MinorFont);
+    string? MinorFont,
+    string? ThemeName = null);
 
 public sealed record PptChartSeriesData(
     string Name,
@@ -269,3 +270,55 @@ public sealed record PptManageTableOrChartResult(
     IReadOnlyList<IReadOnlyList<string>>? TableRows = null,
     PptChartData? Chart = null,
     PptSlideDetail? UpdatedSlide = null);
+
+public sealed record PptThemePresetInfo(
+    string PresetId,
+    string Name,
+    string Category,
+    bool IsDark,
+    string MajorFont,
+    string MinorFont,
+    IReadOnlyDictionary<string, string> ColorScheme);
+
+public sealed record PptManageThemeRequest(
+    string Action,
+    string? PresetId = null,
+    string? ThemeName = null,
+    IReadOnlyDictionary<string, string>? CustomColorScheme = null,
+    string? MajorFont = null,
+    string? MinorFont = null,
+    bool ApplyToSlides = true,
+    string Author = "agent:mcp");
+
+public sealed record PptManageThemeResult(
+    string Action,
+    string? AppliedPresetId,
+    PptThemeInfo Theme,
+    int SlidesUpdated,
+    IReadOnlyList<PptThemePresetInfo> AvailablePresets);
+
+public sealed record PptGenerateDeckFromOutlineRequest(
+    string SourceText,
+    string? DeckTitle = null,
+    string? Subtitle = null,
+    string? ThemePresetId = null,
+    bool IncludeAgenda = true,
+    bool IncludeSummary = true,
+    bool GenerateNotes = true,
+    bool ReplaceExisting = true,
+    int MaxSlides = 12,
+    string Author = "agent:mcp");
+
+public sealed record PptGeneratedSlideSummary(
+    int SlideNumber,
+    string Title,
+    string LayoutKind,
+    bool HasNotes);
+
+public sealed record PptGenerateDeckFromOutlineResult(
+    string DeckTitle,
+    string AppliedThemeId,
+    int SlideCount,
+    int GeneratedSlideCount,
+    IReadOnlyList<PptGeneratedSlideSummary> Slides,
+    int LayoutWarningCount);

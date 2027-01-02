@@ -70,7 +70,7 @@ public sealed record ProductHostProfile(
         ServerTitle: "Office Agent — PPT",
         ServerDescription: "Isolated PPT Agent backend host with deep OOXML slide/chart/table authoring, Office-Git time machine, and MCP /mcp/ppt.",
         EnvUrlKey: "PPT_AGENT_URL",
-        BuiltinSkillNames: ["ppt-deck-builder", "ppt-polish-and-audit"]);
+        BuiltinSkillNames: ["ppt-deck-builder", "ppt-polish-and-audit", "ppt-outline-to-deck"]);
 
     public static IReadOnlyList<ProductHostProfile> All { get; } = [Excel, Word, Pdf, Ppt];
 
