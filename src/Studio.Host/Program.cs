@@ -109,6 +109,10 @@ app.MapWordDeepEndpoints();
 app.MapSkillEndpoints();
 app.MapPptDeepEndpoints();
 app.MapPdfDeepEndpoints();
+app.MapExcelHandoffEndpoints();
+app.MapWordHandoffEndpoints();
+app.MapPdfHandoffEndpoints();
+app.MapPptHandoffEndpoints();
 
 app.Run();
 

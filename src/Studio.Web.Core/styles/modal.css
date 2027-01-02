@@ -144,3 +144,61 @@
   font-size: var(--oas-text-2xs);
   color: var(--oas-text-muted);
 }
+
+.oas-llm-diag-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--oas-radius-sm);
+  background: var(--oas-bg-subtle);
+  border: 1px solid var(--oas-border-soft);
+  font-size: var(--oas-text-xs);
+}
+
+.oas-llm-diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.oas-llm-diag-title {
+  font-weight: 600;
+  color: var(--oas-text-main);
+}
+
+.oas-llm-diag-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.oas-llm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--oas-radius-pill);
+  font-size: var(--oas-text-2xs);
+  font-weight: 600;
+  background: var(--oas-bg-surface);
+  border: 1px solid var(--oas-border-strong);
+  color: var(--oas-text-secondary);
+}
+
+.oas-llm-badge.is-ready {
+  border-color: var(--oas-success, #16a34a);
+  color: var(--oas-success, #15803d);
+}
+
+.oas-llm-badge.is-degraded {
+  border-color: var(--oas-warning, #d97706);
+  color: var(--oas-warning, #b45309);
+}
+
+.oas-llm-diag-detail {
+  color: var(--oas-text-muted);
+  line-height: 1.4;
+}
+

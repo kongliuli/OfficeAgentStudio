@@ -174,8 +174,8 @@ mountStudioShell({
     kind: 'excel',
     defaultDocId: 'fin-model-01',
 
-    renderTopbarExtras() {
-      return el('button', {
+    renderTopbarExtras(ctx) {
+      const btnTrace = el('button', {
         id: 'btn-formula-trace',
         type: 'button',
         className: 'oas-btn oas-btn-soft',
@@ -185,6 +185,38 @@ mountStudioShell({
         title: t('excel.trace.toolbarBtn.title'),
         on: { click: () => runToolbarFormulaTrace() }
       });
+      const btnHandoff = el('button', {
+        id: 'btn-excel-handoff-export',
+        type: 'button',
+        className: 'oas-btn oas-btn-soft',
+        'data-i18n': 'handoff.exportBtn',
+        'data-i18n-title': 'handoff.exportTitle',
+        text: t('handoff.exportBtn'),
+        title: t('handoff.exportTitle'),
+        on: {
+          click: async () => {
+            try {
+              const docId = ctx?.documentId || shellCtx?.documentId || initialDocId;
+              const data = await (ctx?.apiClient || shellCtx?.apiClient).exportHandoff('excel', {
+                documentId: docId,
+                workspaceId: ctx?.workspaceId || workspaceId,
+                branchId: ctx?.branchId || initialBranchId
+              });
+              const artifact = data?.artifact ?? data;
+              const blob = new Blob([JSON.stringify(artifact, null, 2)], { type: 'application/json' });
+              const url = URL.createObjectURL(blob);
+              const a = el('a', { href: url, download: `${docId}.handoff.json` });
+              a.click();
+              URL.revokeObjectURL(url);
+              shellCtx?.showToast(t('handoff.exportSuccess', { name: docId }), 'success');
+              shellCtx?.appendTrace('excel.handoff.export', { documentId: docId, schemaVersion: artifact?.schemaVersion });
+            } catch (err) {
+              shellCtx?.showToast(err instanceof Error ? err.message : t('handoff.exportFailed'), 'error');
+            }
+          }
+        }
+      });
+      return { right: [btnTrace, btnHandoff] };
     },
 
     async mount(container, ctx) {

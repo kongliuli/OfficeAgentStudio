@@ -244,14 +244,50 @@ function buildOutlineModal() {
       el('div', { className: 'oas-form-stack ppt-outline-form' },
         el('div', { className: 'ppt-outline-row-head' },
           el('label', { className: 'oas-field-label', for: 'ppt-outline-source', 'data-i18n': 'ppt.outline.sourceLabel', text: t('ppt.outline.sourceLabel') }),
-          el('button', {
-            id: 'btn-outline-fill-sample',
-            type: 'button',
-            className: 'oas-btn oas-btn-soft oas-btn-sm',
-            'data-i18n': 'ppt.outline.fillSample',
-            text: t('ppt.outline.fillSample'),
-            on: { click: () => { sourceEl.value = SAMPLE_OUTLINE_ZH; sourceEl.focus(); } }
-          })
+          (() => {
+            const handoffFileInput = el('input', {
+              type: 'file',
+              accept: '.json,application/json',
+              hidden: true,
+              on: {
+                change: async () => {
+                  const file = handoffFileInput.files?.[0];
+                  handoffFileInput.value = '';
+                  if (!file) return;
+                  try {
+                    const raw = await file.text();
+                    JSON.parse(raw);
+                    sourceEl.value = raw;
+                    sourceEl.focus();
+                    shellCtx?.showToast(t('handoff.loadedToOutline', { name: file.name }), 'success');
+                  } catch {
+                    shellCtx?.showToast(t('handoff.invalidJson'), 'error');
+                  }
+                }
+              }
+            });
+            return el('div', { className: 'oas-modal-footer-btns' },
+              handoffFileInput,
+              el('button', {
+                id: 'btn-outline-import-handoff',
+                type: 'button',
+                className: 'oas-btn oas-btn-soft oas-btn-sm',
+                'data-i18n': 'handoff.importBtn',
+                'data-i18n-title': 'handoff.importTitle',
+                text: t('handoff.importBtn'),
+                title: t('handoff.importTitle'),
+                on: { click: () => handoffFileInput.click() }
+              }),
+              el('button', {
+                id: 'btn-outline-fill-sample',
+                type: 'button',
+                className: 'oas-btn oas-btn-soft oas-btn-sm',
+                'data-i18n': 'ppt.outline.fillSample',
+                text: t('ppt.outline.fillSample'),
+                on: { click: () => { sourceEl.value = SAMPLE_OUTLINE_ZH; sourceEl.focus(); } }
+              })
+            );
+          })()
         ),
         sourceEl,
         el('div', { className: 'ppt-outline-controls' },

@@ -164,6 +164,7 @@ export class StudioShell {
     // 6. Settings Modal
     this.settingsModal = new SettingsModalController({
       mountTarget: document.body,
+      apiClient: this.apiClient,
       onSave: () => {
         this.chatPanel.updateModelBadge();
         this.events.emit('settings:saved', loadModelConfig());

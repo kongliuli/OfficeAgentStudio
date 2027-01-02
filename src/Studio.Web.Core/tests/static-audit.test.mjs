@@ -314,3 +314,34 @@ test('StudioApiClient Skills CRUD & Config methods issue expected HTTP requests'
   assert.equal(calls[2].body.quickTrigger, false);
   assert.equal(calls[2].body.mcpExposed, false);
 });
+
+test('StudioApiClient LLM Diagnostics & Cross-Product Handoff methods issue expected HTTP requests', async () => {
+  const calls = [];
+  const client = new StudioApiClient({
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+      return new Response(JSON.stringify({ ok: true, artifact: { schemaVersion: '1.0' } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  });
+
+  await client.getLlmStatus();
+  await client.getLlmStatus({ probe: true });
+  await client.probeLlm({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', checkVision: true });
+  await client.analyzeVision({ prompt: 'Inspect chart', imageDataUrl: 'data:image/png;base64,AAAA' });
+  await client.exportHandoff('excel', { documentId: 'fin-01', workspaceId: 'ws', branchId: 'main' });
+  await client.importHandoff('word', { documentId: 'doc-01', artifact: { schemaVersion: '1.0' } });
+
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), [
+    'GET /api/llm/status',
+    'GET /api/llm/status?probe=true',
+    'POST /api/llm/probe',
+    'POST /api/llm/vision',
+    'GET /api/excel/handoff?documentId=fin-01&workspaceId=ws&branchId=main',
+    'POST /api/word/handoff/import'
+  ]);
+  assert.equal(calls[2].body.checkVision, true);
+  assert.equal(calls[5].body.artifact.schemaVersion, '1.0');
+});

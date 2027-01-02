@@ -450,6 +450,8 @@ public static class WorkspaceAndGitEndpoints
             CancellationToken ct) =>
             Studio.Core.Endpoints.StudioCoreChatEndpoints.HandleChatAsync(httpContext, req, agentService, ct));
 
+        Studio.Core.Endpoints.StudioCoreChatEndpoints.MapStudioCoreLlmDiagnosticsEndpoints(app);
+
         return app;
     }
 

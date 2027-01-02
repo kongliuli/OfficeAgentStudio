@@ -59,6 +59,8 @@ public static class StudioCoreServiceCollectionExtensions
 
         services.TryAddSingleton<McpToolRegistry>();
         services.TryAddSingleton<StudioMcpToolExecutor>();
+        services.TryAddSingleton<LlmResilienceOptions>();
+        services.TryAddSingleton(sp => new LlmDiagnosticsService(sp.GetRequiredService<LlmResilienceOptions>()));
         services.TryAddSingleton<OpenAiAgentService>();
 
         services.AddMcpToolModule<CanvasViewportMcpToolModule>();

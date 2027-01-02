@@ -390,4 +390,49 @@ export class StudioApiClient {
     const qs = new URLSearchParams({ workspaceId });
     return this._json(`/api/canvas/cursors?${qs}`, { method: 'DELETE' });
   }
+
+  // ── LLM Diagnostics & Vision (v3.1) ──
+  getLlmStatus({ probe = false, locale = '' } = {}) {
+    const qs = new URLSearchParams();
+    if (probe) qs.set('probe', 'true');
+    if (locale) qs.set('locale', locale);
+    const suffix = qs.toString() ? `?${qs}` : '';
+    return this._json(`/api/llm/status${suffix}`);
+  }
+
+  probeLlm(payload = {}) {
+    return this._json('/api/llm/probe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    });
+  }
+
+  analyzeVision(payload) {
+    return this._json('/api/llm/vision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  }
+
+  // ── Cross-Product Structured Handoff (v3.1) ──
+  exportHandoff(productKind, params = {}) {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        qs.set(k, String(v));
+      }
+    }
+    const suffix = qs.toString() ? `?${qs}` : '';
+    return this._json(`/api/${encodeURIComponent(productKind)}/handoff${suffix}`);
+  }
+
+  importHandoff(productKind, payload) {
+    return this._json(`/api/${encodeURIComponent(productKind)}/handoff/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  }
 }

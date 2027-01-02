@@ -1,4 +1,5 @@
 using Studio.Core.Bridge;
+using Studio.Core.Handoff;
 using Studio.Host.Adapters.Pdf;
 using Studio.Host.Adapters.Ppt;
 
@@ -105,7 +106,8 @@ public sealed record PptGenerateFromOutlineHttpRequest(
     bool ReplaceExisting = true,
     int MaxSlides = 12,
     string? Author = null,
-    string? CommitMessage = null);
+    string? CommitMessage = null,
+    HandoffArtifact? Handoff = null);
 
 public static class PptDeepEndpoints
 {
@@ -349,21 +351,48 @@ public static class PptDeepEndpoints
         {
             try
             {
+                var effectiveSource = req.SourceText;
+                var effectiveTitle = req.DeckTitle;
+                var effectiveSubtitle = req.Subtitle;
+
+                HandoffArtifact? resolvedHandoff = req.Handoff;
+                string? handoffErr = null;
+                if (resolvedHandoff is null && HandoffSerializer.TryParseHandoffJson(req.SourceText, out var parsedHandoff, out handoffErr))
+                {
+                    resolvedHandoff = parsedHandoff;
+                }
+                else if (resolvedHandoff is null && !string.IsNullOrWhiteSpace(handoffErr))
+                {
+                    return Results.BadRequest(new { error = handoffErr });
+                }
+
+                if (resolvedHandoff is not null)
+                {
+                    var validation = HandoffSerializer.Validate(resolvedHandoff);
+                    if (!validation.IsValid)
+                    {
+                        return Results.BadRequest(new { error = $"Invalid Handoff artifact: {string.Join("; ", validation.Errors)}" });
+                    }
+                    effectiveSource = HandoffSerializer.ToMarkdown(resolvedHandoff);
+                    effectiveTitle ??= resolvedHandoff.Title;
+                    effectiveSubtitle ??= resolvedHandoff.Subtitle ?? resolvedHandoff.Summary;
+                }
+
                 var (result, track) = await pptStore.GenerateDeckFromOutlineAndTrackAsync(
                     req.WorkspaceId,
                     req.BranchId,
                     req.DocumentId,
                     new PptGenerateDeckFromOutlineRequest(
-                        req.SourceText,
-                        req.DeckTitle,
-                        req.Subtitle,
+                        effectiveSource,
+                        effectiveTitle,
+                        effectiveSubtitle,
                         req.ThemePresetId,
                         req.IncludeAgenda,
                         req.IncludeSummary,
                         req.GenerateNotes,
                         req.ReplaceExisting,
                         req.MaxSlides,
-                        req.Author ?? "human:studio"),
+                        req.Author ?? (resolvedHandoff is not null ? $"handoff:{resolvedHandoff.SourceProduct}" : "human:studio")),
                     req.CommitMessage,
                     ct);
 

@@ -72,6 +72,8 @@ public sealed class OpenAiAgentService : IDisposable
     private readonly SkillCatalogService? _skillCatalog;
     private readonly IReadOnlyList<IAgentPromptContributor> _promptContributors;
     private readonly ProductHostScope? _productScope;
+    private readonly LlmDiagnosticsService _diagnostics;
+    private readonly LlmResilienceOptions _resilience;
     private readonly HttpClient _http;
     private readonly HttpClient _directHttp;
 
@@ -80,7 +82,9 @@ public sealed class OpenAiAgentService : IDisposable
         SqliteHotSnapshotEngine hotEngine,
         SkillCatalogService? skillCatalog = null,
         IEnumerable<IAgentPromptContributor>? promptContributors = null,
-        ProductHostScope? productScope = null)
+        ProductHostScope? productScope = null,
+        LlmDiagnosticsService? diagnosticsService = null,
+        LlmResilienceOptions? resilienceOptions = null)
     {
         _toolExecutor = toolExecutor;
         _toolRegistry = toolExecutor.Registry;
@@ -90,18 +94,20 @@ public sealed class OpenAiAgentService : IDisposable
             .OrderBy(c => c.Order)
             .ToList() ?? [];
         _productScope = productScope;
-        _http = CreateResilientClient(useProxy: true);
-        _directHttp = CreateResilientClient(useProxy: false);
+        _resilience = resilienceOptions ?? diagnosticsService?.ResilienceOptions ?? new LlmResilienceOptions();
+        _diagnostics = diagnosticsService ?? new LlmDiagnosticsService(_resilience);
+        _http = CreateResilientClient(useProxy: true, _resilience);
+        _directHttp = CreateResilientClient(useProxy: false, _resilience);
     }
 
-    private static HttpClient CreateResilientClient(bool useProxy)
+    private static HttpClient CreateResilientClient(bool useProxy, LlmResilienceOptions resilience)
     {
         var handler = new SocketsHttpHandler
         {
             UseProxy = useProxy,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
-            ConnectTimeout = TimeSpan.FromSeconds(20),
+            ConnectTimeout = TimeSpan.FromSeconds(Math.Clamp(resilience.ConnectTimeoutSeconds, 3, 60)),
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             SslOptions = new System.Net.Security.SslClientAuthenticationOptions
             {
@@ -111,7 +117,7 @@ public sealed class OpenAiAgentService : IDisposable
 
         return new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromSeconds(90),
+            Timeout = TimeSpan.FromSeconds(Math.Clamp(resilience.TimeoutSeconds, 5, 300)),
             DefaultRequestVersion = HttpVersion.Version11,
             DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
         };
@@ -151,7 +157,13 @@ public sealed class OpenAiAgentService : IDisposable
             string.IsNullOrWhiteSpace(request.ModelConfig.BaseUrl) ||
             string.IsNullOrWhiteSpace(request.ModelConfig.Model))
         {
-            throw new ArgumentException("请先点击右上角「模型设置」，填写接口地址（Base URL）与模型名称。");
+            throw new LlmCallException(
+                errorCode: "unconfigured",
+                messageZh: "请先点击右上角「模型设置」，填写接口地址（Base URL）与模型名称。",
+                messageEn: "Please open Model Settings in the top-right corner and configure Base URL and Model.",
+                isEnglish: IsEnglishLocale(request.Locale),
+                retryable: false,
+                degraded: true);
         }
 
         var beforeCommitId = await _hotEngine.GetBranchHeadCommitIdAsync(
@@ -239,8 +251,13 @@ public sealed class OpenAiAgentService : IDisposable
 
             if (!httpResp.IsSuccessStatusCode)
             {
-                var snippet = rawBody.Length > 260 ? rawBody[..260] + "..." : rawBody;
-                throw new InvalidOperationException($"模型服务返回异常（HTTP {(int)httpResp.StatusCode}）：{snippet}");
+                throw CreateHttpStatusException(
+                    (int)httpResp.StatusCode,
+                    rawBody,
+                    request.ModelConfig.ApiKey,
+                    IsEnglishLocale(request.Locale),
+                    isVisionRequest: false,
+                    attempts: 1);
             }
 
             var root = JsonNode.Parse(rawBody)?.AsObject()
@@ -445,7 +462,13 @@ public sealed class OpenAiAgentService : IDisposable
             string.IsNullOrWhiteSpace(request.ModelConfig.BaseUrl) ||
             string.IsNullOrWhiteSpace(request.ModelConfig.Model))
         {
-            throw new ArgumentException("请先点击右上角「模型设置」，填写接口地址（Base URL）与模型名称。");
+            throw new LlmCallException(
+                errorCode: "unconfigured",
+                messageZh: "请先点击右上角「模型设置」，填写接口地址（Base URL）与模型名称。",
+                messageEn: "Please open Model Settings in the top-right corner and configure Base URL and Model.",
+                isEnglish: isEnglish,
+                retryable: false,
+                degraded: true);
         }
 
         var beforeCommitId = await _hotEngine.GetBranchHeadCommitIdAsync(
@@ -540,8 +563,13 @@ public sealed class OpenAiAgentService : IDisposable
             if (!httpResp.IsSuccessStatusCode)
             {
                 var errBody = await httpResp.Content.ReadAsStringAsync(ct);
-                var snippet = errBody.Length > 260 ? errBody[..260] + "..." : errBody;
-                throw new InvalidOperationException($"模型服务返回异常（HTTP {(int)httpResp.StatusCode}）：{snippet}");
+                throw CreateHttpStatusException(
+                    (int)httpResp.StatusCode,
+                    errBody,
+                    request.ModelConfig.ApiKey,
+                    isEnglish,
+                    isVisionRequest: false,
+                    attempts: 1);
             }
 
             var (assistantContent, toolCalls, emittedAnyDelta) = await ReadUpstreamRoundAsync(httpResp, onEvent, ct);
@@ -1387,13 +1415,278 @@ public sealed class OpenAiAgentService : IDisposable
     private static string Truncate(string s, int maxLen) =>
         s.Length <= maxLen ? s : s[..maxLen] + "...";
 
+    public async Task<VisionAnalysisResponse> RunVisionAnalysisAsync(
+        VisionAnalysisRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var isEnglish = IsEnglishLocale(request.Locale);
+
+        if (string.IsNullOrWhiteSpace(request.Prompt))
+        {
+            throw new LlmCallException(
+                errorCode: "invalid_request",
+                messageZh: "视觉分析提示词（prompt）不能为空。",
+                messageEn: "Vision analysis prompt cannot be empty.",
+                isEnglish: isEnglish,
+                retryable: false,
+                degraded: false);
+        }
+
+        var imageUrl = NormalizeVisionImageDataUrl(request.ImageDataUrl, request.ImageBase64, request.MimeType);
+        if (string.IsNullOrWhiteSpace(imageUrl))
+        {
+            throw new LlmCallException(
+                errorCode: "invalid_request",
+                messageZh: "请提供有效的图像内容（imageBase64 或 imageDataUrl）。",
+                messageEn: "Provide a valid image payload via imageBase64 or imageDataUrl.",
+                isEnglish: isEnglish,
+                retryable: false,
+                degraded: false);
+        }
+
+        var resolved = _diagnostics.ResolveVisionConfig(request.ModelConfig);
+        if (string.IsNullOrWhiteSpace(resolved.BaseUrl) ||
+            string.IsNullOrWhiteSpace(resolved.Model) ||
+            (string.IsNullOrWhiteSpace(resolved.ApiKey) && !LlmSecretSanitizer.IsLocalLoopbackEndpoint(resolved.BaseUrl)))
+        {
+            throw new LlmCallException(
+                errorCode: "unconfigured",
+                messageZh: "视觉多模态模型尚未配置（缺少 Base URL、Model 或 API Key），已降级为本地启发式版面分析。",
+                messageEn: "Vision multimodal model is not configured (missing Base URL, Model, or API key). Falling back to local heuristic layout analysis.",
+                isEnglish: isEnglish,
+                retryable: false,
+                degraded: true);
+        }
+
+        if (request.ModelConfig is not null &&
+            !string.IsNullOrWhiteSpace(request.ModelConfig.Model) &&
+            !LlmSecretSanitizer.IsLikelyVisionCapableModel(resolved.Model) &&
+            !LlmSecretSanitizer.IsLocalLoopbackEndpoint(resolved.BaseUrl))
+        {
+            throw new LlmCallException(
+                errorCode: "vision_unsupported",
+                messageZh: $"模型「{resolved.Model}」不支持多模态视觉输入，请切换至支持视觉的模型（如 gpt-4o-mini、qwen-vl-max）或降级使用本地版面解析。",
+                messageEn: $"Model '{resolved.Model}' does not support Vision multimodal input. Switch to a vision-capable model (e.g., gpt-4o-mini) or use local layout analysis.",
+                isEnglish: isEnglish,
+                retryable: false,
+                degraded: true);
+        }
+
+        var endpoint = BuildChatCompletionsUri(resolved.BaseUrl);
+        var detail = request.Detail is "low" or "high" or "auto" ? request.Detail : "auto";
+        var docKind = string.IsNullOrWhiteSpace(request.DocumentKind) ? "document" : request.DocumentKind.Trim().ToLowerInvariant();
+        var systemText = isEnglish
+            ? $"You are an expert visual document analyst inspecting a {docKind} page image. Return concise, structured, factual findings."
+            : $"你是一位专业的文档视觉分析专家，正在审阅 {docKind} 页面图像。请输出简洁、结构化、客观的分析结论。";
+
+        var payload = new JsonObject
+        {
+            ["model"] = resolved.Model,
+            ["temperature"] = 0.2,
+            ["messages"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["role"] = "system",
+                    ["content"] = systemText
+                },
+                new JsonObject
+                {
+                    ["role"] = "user",
+                    ["content"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["type"] = "text",
+                            ["text"] = request.Prompt.Trim()
+                        },
+                        new JsonObject
+                        {
+                            ["type"] = "image_url",
+                            ["image_url"] = new JsonObject
+                            {
+                                ["url"] = imageUrl,
+                                ["detail"] = detail
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        using var httpResp = await SendChatRequestResilientAsync(
+            endpoint,
+            resolved.ApiKey,
+            payload.ToJsonString(),
+            request.Locale,
+            ct,
+            HttpCompletionOption.ResponseContentRead,
+            isVisionRequest: true);
+
+        var rawBody = await httpResp.Content.ReadAsStringAsync(ct);
+        if (!httpResp.IsSuccessStatusCode)
+        {
+            throw CreateHttpStatusException(
+                (int)httpResp.StatusCode,
+                rawBody,
+                resolved.ApiKey,
+                isEnglish,
+                isVisionRequest: true,
+                attempts: 1);
+        }
+
+        var root = JsonNode.Parse(rawBody)?.AsObject()
+            ?? throw new LlmCallException(
+                errorCode: "invalid_response",
+                messageZh: "视觉模型返回了空响应。",
+                messageEn: "Vision model returned an empty response.",
+                isEnglish: isEnglish,
+                retryable: true);
+
+        var contentNode = root["choices"]?[0]?["message"]?["content"];
+        var reply = contentNode is JsonValue
+            ? contentNode.GetValue<string>()
+            : contentNode?.ToJsonString() ?? string.Empty;
+
+        return new VisionAnalysisResponse(
+            Reply: reply.Trim(),
+            Model: resolved.Model,
+            DocumentKind: request.DocumentKind,
+            Degraded: false);
+    }
+
+    private static string? NormalizeVisionImageDataUrl(string? imageDataUrl, string? imageBase64, string? mimeType)
+    {
+        if (!string.IsNullOrWhiteSpace(imageDataUrl))
+        {
+            var trimmed = imageDataUrl.Trim();
+            if (trimmed.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(imageBase64))
+        {
+            return null;
+        }
+
+        var mime = string.IsNullOrWhiteSpace(mimeType) ? "image/png" : mimeType.Trim();
+        if (!mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            mime = "image/png";
+        }
+        return $"data:{mime};base64,{imageBase64.Trim()}";
+    }
+
+    private static bool IsEnglishLocale(string? locale) =>
+        !string.IsNullOrWhiteSpace(locale) &&
+        locale.Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+
+    private static LlmCallException CreateHttpStatusException(
+        int statusCode,
+        string rawBody,
+        string? apiKey,
+        bool isEnglish,
+        bool isVisionRequest,
+        int attempts)
+    {
+        var redacted = LlmSecretSanitizer.RedactSecrets(rawBody, apiKey);
+        var snippet = redacted.Length > 260 ? redacted[..260] + "..." : redacted;
+        var lower = redacted.ToLowerInvariant();
+
+        if (statusCode is 401 or 403)
+        {
+            return new LlmCallException(
+                errorCode: "auth_failed",
+                messageZh: $"模型接口鉴权失败（HTTP {statusCode}）：API Key 无效、已过期或无权访问该模型。",
+                messageEn: $"Model API authentication failed (HTTP {statusCode}): API key is invalid, expired, or lacks access to this model.",
+                isEnglish: isEnglish,
+                statusCode: statusCode,
+                retryable: false,
+                degraded: true,
+                attempts: attempts);
+        }
+
+        if (statusCode == 404)
+        {
+            return new LlmCallException(
+                errorCode: "model_not_found",
+                messageZh: $"未找到指定的模型或接口路径（HTTP 404）：{snippet}",
+                messageEn: $"Requested model or endpoint path was not found (HTTP 404): {snippet}",
+                isEnglish: isEnglish,
+                statusCode: statusCode,
+                retryable: false,
+                degraded: true,
+                attempts: attempts);
+        }
+
+        if (statusCode == 429)
+        {
+            return new LlmCallException(
+                errorCode: "rate_limited",
+                messageZh: $"模型服务触发限流（HTTP 429，已重试 {attempts} 次）：请稍后重试或检查配额。",
+                messageEn: $"Model API rate limit exceeded (HTTP 429 after {attempts} attempt(s)). Please retry later or check quota.",
+                isEnglish: isEnglish,
+                statusCode: statusCode,
+                retryable: true,
+                degraded: true,
+                attempts: attempts);
+        }
+
+        if (isVisionRequest && statusCode == 400 &&
+            (lower.Contains("image_url", StringComparison.Ordinal) ||
+             lower.Contains("vision", StringComparison.Ordinal) ||
+             lower.Contains("multimodal", StringComparison.Ordinal) ||
+             lower.Contains("image", StringComparison.Ordinal)))
+        {
+            return new LlmCallException(
+                errorCode: "vision_unsupported",
+                messageZh: $"当前模型不支持多模态视觉请求（HTTP 400），已降级：{snippet}",
+                messageEn: $"Current model does not support Vision multimodal requests (HTTP 400, degraded): {snippet}",
+                isEnglish: isEnglish,
+                statusCode: statusCode,
+                retryable: false,
+                degraded: true,
+                attempts: attempts);
+        }
+
+        if (statusCode is 500 or 502 or 503 or 504 or 408)
+        {
+            return new LlmCallException(
+                errorCode: "upstream_unavailable",
+                messageZh: $"上游模型服务暂时不可用（HTTP {statusCode}，已重试 {attempts} 次）：{snippet}",
+                messageEn: $"Upstream model service temporarily unavailable (HTTP {statusCode} after {attempts} attempt(s)): {snippet}",
+                isEnglish: isEnglish,
+                statusCode: statusCode,
+                retryable: true,
+                degraded: true,
+                attempts: attempts);
+        }
+
+        return new LlmCallException(
+            errorCode: "upstream_error",
+            messageZh: $"模型服务返回异常（HTTP {statusCode}）：{snippet}",
+            messageEn: $"Model service returned an error (HTTP {statusCode}): {snippet}",
+            isEnglish: isEnglish,
+            statusCode: statusCode,
+            retryable: false,
+            degraded: true,
+            attempts: attempts);
+    }
+
     private async Task<HttpResponseMessage> SendChatRequestResilientAsync(
         Uri endpoint,
         string? apiKey,
         string payloadJson,
         string? locale,
         CancellationToken ct,
-        HttpCompletionOption completionOption = HttpCompletionOption.ResponseContentRead)
+        HttpCompletionOption completionOption = HttpCompletionOption.ResponseContentRead,
+        bool isVisionRequest = false)
     {
         HttpRequestMessage BuildRequest()
         {
@@ -1410,46 +1703,104 @@ public sealed class OpenAiAgentService : IDisposable
             return req;
         }
 
+        var isEnglish = IsEnglishLocale(locale);
+        var maxRetries = Math.Clamp(_resilience.MaxRetries, 0, 6);
+        var totalAttempts = maxRetries + 1;
         Exception? lastEx = null;
+        var attemptsMade = 0;
 
-        // 1. Default route (respects system proxy) with 1 quick retry for transient proxy/TLS reset
-        for (var attempt = 0; attempt < 2; attempt++)
+        for (var attempt = 0; attempt < totalAttempts; attempt++)
         {
+            attemptsMade = attempt + 1;
+            var useDirect = attempt == totalAttempts - 1 && lastEx is HttpRequestException;
+            var client = useDirect ? _directHttp : _http;
+
             try
             {
                 using var req = BuildRequest();
-                return await _http.SendAsync(req, completionOption, ct);
+                var resp = await client.SendAsync(req, completionOption, ct);
+                var statusCode = (int)resp.StatusCode;
+
+                if (resp.IsSuccessStatusCode || !_resilience.IsRetryableStatusCode(statusCode))
+                {
+                    return resp;
+                }
+
+                if (attempt >= maxRetries)
+                {
+                    var errBody = await resp.Content.ReadAsStringAsync(ct);
+                    resp.Dispose();
+                    throw CreateHttpStatusException(statusCode, errBody, apiKey, isEnglish, isVisionRequest, attemptsMade);
+                }
+
+                var delay = ComputeRetryDelay(attempt, resp);
+                resp.Dispose();
+                await Task.Delay(delay, ct);
             }
             catch (HttpRequestException ex) when (!ct.IsCancellationRequested)
             {
                 lastEx = ex;
-                if (attempt == 0)
+                if (attempt < maxRetries)
                 {
-                    await Task.Delay(250, ct);
+                    await Task.Delay(ComputeRetryDelay(attempt, null), ct);
+                }
+            }
+            catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                lastEx = ex;
+                if (attempt < maxRetries)
+                {
+                    await Task.Delay(ComputeRetryDelay(attempt, null), ct);
                 }
             }
         }
 
-        // 2. Fallback to direct connection (bypassing local proxy while still enforcing strict TLS validation)
-        try
+        var safeInner = LlmSecretSanitizer.RedactSecrets(
+            lastEx?.InnerException?.Message ?? lastEx?.Message ?? "Unknown network error",
+            apiKey);
+        var isTimeout = lastEx is TaskCanceledException or TimeoutException;
+        var errCode = isTimeout ? "timeout" : "network_error";
+        var msgZh = isTimeout
+            ? $"模型接口请求超时（{endpoint.Host}，已重试 {attemptsMade} 次，超时上限 {_resilience.TimeoutSeconds}s）。请稍后重试或检查网络。"
+            : $"无法安全连接到模型接口（{endpoint.Host}，已重试 {attemptsMade} 次）：{safeInner}。请检查本机代理或接口地址配置。";
+        var msgEn = isTimeout
+            ? $"Model API request timed out ({endpoint.Host} after {attemptsMade} attempt(s), limit {_resilience.TimeoutSeconds}s). Please retry or check network."
+            : $"Unable to connect to model API ({endpoint.Host} after {attemptsMade} attempt(s)): {safeInner}. Please check your network/proxy settings or Base URL.";
+
+        throw new LlmCallException(
+            errorCode: errCode,
+            messageZh: msgZh,
+            messageEn: msgEn,
+            isEnglish: isEnglish,
+            retryable: true,
+            degraded: true,
+            attempts: attemptsMade,
+            innerException: lastEx);
+    }
+
+    private TimeSpan ComputeRetryDelay(int attemptIndex, HttpResponseMessage? response)
+    {
+        var baseMs = Math.Clamp(_resilience.BaseBackoffMs, 5, 10_000);
+        var maxMs = Math.Clamp(_resilience.MaxBackoffMs, baseMs, 30_000);
+
+        if (response?.Headers.RetryAfter is { } retryAfter)
         {
-            using var directReq = BuildRequest();
-            return await _directHttp.SendAsync(directReq, completionOption, ct);
+            if (retryAfter.Delta is { } delta && delta > TimeSpan.Zero)
+            {
+                return TimeSpan.FromMilliseconds(Math.Min(delta.TotalMilliseconds, maxMs));
+            }
+            if (retryAfter.Date is { } date)
+            {
+                var diff = date - DateTimeOffset.UtcNow;
+                if (diff > TimeSpan.Zero)
+                {
+                    return TimeSpan.FromMilliseconds(Math.Min(diff.TotalMilliseconds, maxMs));
+                }
+            }
         }
-        catch (HttpRequestException ex) when (!ct.IsCancellationRequested)
-        {
-            lastEx = ex;
-        }
 
-        var innerMsg = lastEx?.InnerException?.Message ?? lastEx?.Message ?? "Unknown network error";
-        var isEnglish = !string.IsNullOrWhiteSpace(locale) &&
-            locale.Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
-
-        var friendly = isEnglish
-            ? $"Unable to connect to model API ({endpoint.Host}): {innerMsg}. Please check your network/proxy settings or Base URL."
-            : $"无法安全连接到模型接口（{endpoint.Host}）：{innerMsg}。请检查本机代理（如 7890 端口规则）或接口地址配置。";
-
-        throw new InvalidOperationException(friendly, lastEx);
+        var expMs = baseMs * Math.Pow(2, attemptIndex);
+        return TimeSpan.FromMilliseconds(Math.Min(expMs, maxMs));
     }
 
     public void Dispose()

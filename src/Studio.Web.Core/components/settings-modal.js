@@ -2,7 +2,7 @@
 // Shared AI Model Settings Modal with provider presets, localStorage persistence, and system trace viewer
 
 import { el } from '../core/dom.js';
-import { t } from '../core/i18n.js';
+import { t, getLocale } from '../core/i18n.js';
 
 const MODEL_CFG_KEY = 'oas.modelConfig.v1';
 
@@ -48,8 +48,10 @@ export class SettingsModalController {
    */
   constructor(options = {}) {
     this.mountTarget = options.mountTarget || document.body;
+    this.apiClient = options.apiClient || null;
     this.onSave = options.onSave || (() => {});
     this.isOpen = false;
+    this._lastDiagnostics = null;
     this._build();
   }
 
@@ -78,6 +80,25 @@ export class SettingsModalController {
       text: t('settings.localNote')
     });
     this._traceList = el('div', { className: 'oas-trace-list' });
+
+    this._diagChatBadge = el('span', { className: 'oas-llm-badge', text: `${t('settings.diagChatLabel')}: ${t('settings.diagUnconfigured')}` });
+    this._diagVisionBadge = el('span', { className: 'oas-llm-badge', text: `${t('settings.diagVisionLabel')}: ${t('settings.diagUnconfigured')}` });
+    this._diagDetail = el('div', { className: 'oas-llm-diag-detail', text: t('settings.diagLoading') });
+    this._btnProbe = el('button', {
+      type: 'button',
+      className: 'oas-btn oas-btn-soft',
+      'data-i18n': 'settings.probeBtn',
+      text: t('settings.probeBtn'),
+      on: { click: () => void this._handleProbe() }
+    });
+    this._diagBar = el('div', { className: 'oas-llm-diag-bar' },
+      el('div', { className: 'oas-llm-diag-head' },
+        el('span', { className: 'oas-llm-diag-title', 'data-i18n': 'settings.diagTitle', text: t('settings.diagTitle') }),
+        this._btnProbe
+      ),
+      el('div', { className: 'oas-llm-diag-badges' }, this._diagChatBadge, this._diagVisionBadge),
+      this._diagDetail
+    );
 
     const presetRow = el('div', { className: 'oas-preset-row' },
       ...Object.keys(MODEL_PRESETS).map((key) => {
@@ -117,6 +138,7 @@ export class SettingsModalController {
           on: { click: () => this.close() }
         })
       ),
+      this._diagBar,
       presetRow,
       el('div', { className: 'oas-form-stack' },
         el('label', { className: 'oas-field-group' },
@@ -193,6 +215,106 @@ export class SettingsModalController {
     this.isOpen = true;
     this.root.hidden = false;
     this._baseUrlInput.focus();
+    void this._refreshDiagnostics();
+  }
+
+  _collectFormConfig() {
+    return {
+      baseUrl: this._baseUrlInput.value.trim(),
+      apiKey: this._apiKeyInput.value.trim(),
+      model: this._modelInput.value.trim()
+    };
+  }
+
+  async _refreshDiagnostics() {
+    if (!this.apiClient || typeof this.apiClient.getLlmStatus !== 'function') {
+      this._diagDetail.textContent = t('settings.diagOffline');
+      return;
+    }
+    this._diagDetail.textContent = t('settings.diagLoading');
+    try {
+      const data = await this.apiClient.getLlmStatus();
+      this._lastDiagnostics = data;
+      this._renderDiagnostics(data);
+    } catch (err) {
+      this._diagChatBadge.className = 'oas-llm-badge is-err';
+      this._diagChatBadge.textContent = `${t('settings.diagChatLabel')}: ${t('settings.diagDegraded')}`;
+      this._diagVisionBadge.className = 'oas-llm-badge is-warn';
+      this._diagVisionBadge.textContent = `${t('settings.diagVisionLabel')}: ${t('settings.diagUnconfigured')}`;
+      this._diagDetail.textContent = err instanceof Error ? err.message : t('settings.diagOffline');
+    }
+  }
+
+  async _handleProbe() {
+    if (!this.apiClient || typeof this.apiClient.probeLlm !== 'function') {
+      this._diagDetail.textContent = t('settings.diagOffline');
+      return;
+    }
+    this._btnProbe.disabled = true;
+    this._btnProbe.textContent = t('settings.probing');
+    try {
+      const cfg = this._collectFormConfig();
+      const result = await this.apiClient.probeLlm({
+        baseUrl: cfg.baseUrl || undefined,
+        apiKey: cfg.apiKey || undefined,
+        model: cfg.model || undefined,
+        checkVision: true
+      });
+      this._lastDiagnostics = result;
+      this._renderDiagnostics(result);
+      const probe = result?.probe || result;
+      this.appendTrace('llm.probe', {
+        reachable: probe?.reachable,
+        degraded: result?.degraded ?? probe?.degraded,
+        statusCode: probe?.statusCode,
+        latencyMs: probe?.latencyMs,
+        errorCode: probe?.errorCode ?? null
+      });
+    } catch (err) {
+      this._diagDetail.textContent = err instanceof Error ? err.message : t('settings.diagOffline');
+    } finally {
+      this._btnProbe.disabled = false;
+      this._btnProbe.textContent = t('settings.probeBtn');
+    }
+  }
+
+  _renderDiagnostics(data) {
+    if (!data || typeof data !== 'object') return;
+    const isZh = getLocale() === 'zh-CN';
+
+    // Handle both LlmStatusResponse and LlmProbeResult shapes
+    const chat = data.chat || null;
+    const vision = data.vision || null;
+    const probe = data.probe || (typeof data.reachable === 'boolean' ? data : null);
+
+    if (chat) {
+      const chatReady = Boolean(chat.configured);
+      this._diagChatBadge.className = `oas-llm-badge ${chatReady ? 'is-ok' : 'is-warn'}`;
+      this._diagChatBadge.textContent = `${t('settings.diagChatLabel')}: ${chatReady ? (chat.model || t('settings.diagReady')) : t('settings.diagUnconfigured')}`;
+    }
+    if (vision) {
+      const visionReady = Boolean(vision.configured && vision.supportsVision);
+      this._diagVisionBadge.className = `oas-llm-badge ${visionReady ? 'is-ok' : 'is-warn'}`;
+      this._diagVisionBadge.textContent = `${t('settings.diagVisionLabel')}: ${visionReady ? (vision.model || t('settings.diagReady')) : t('settings.diagUnconfigured')}`;
+    }
+
+    if (probe) {
+      const ok = Boolean(probe.reachable);
+      if (!chat) {
+        this._diagChatBadge.className = `oas-llm-badge ${ok ? 'is-ok' : 'is-err'}`;
+        this._diagChatBadge.textContent = `${t('settings.diagChatLabel')}: ${ok ? t('settings.diagReachable') : t('settings.diagDegraded')}`;
+      }
+      const msg = isZh ? (probe.messageZh || probe.messageEn) : (probe.messageEn || probe.messageZh);
+      const latency = typeof probe.latencyMs === 'number' ? ` (${probe.latencyMs}ms)` : '';
+      this._diagDetail.textContent = `${msg || ''}${latency}`.trim() || t('settings.diagReady');
+      return;
+    }
+
+    const msg = isZh
+      ? (chat?.degradedReasonZh || vision?.degradedReasonZh || t('settings.diagReady'))
+      : (chat?.degradedReasonEn || vision?.degradedReasonEn || t('settings.diagReady'));
+    const endpoint = chat?.baseUrlSummary ? ` · ${chat.baseUrlSummary}` : '';
+    this._diagDetail.textContent = `${msg}${endpoint}`;
   }
 
   close() {
@@ -218,6 +340,9 @@ export class SettingsModalController {
   refreshLocale() {
     if (this.isOpen) {
       this._statusMsg.textContent = t('settings.localNote');
+    }
+    if (this._lastDiagnostics) {
+      this._renderDiagnostics(this._lastDiagnostics);
     }
   }
 

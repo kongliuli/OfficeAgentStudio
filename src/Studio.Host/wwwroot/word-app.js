@@ -777,10 +777,87 @@ mountStudioShell({
         on: { click: () => void templateModal?.openTemplateFill?.() }
       });
 
+      const btnHandoffExport = el('button', {
+        id: 'btn-word-handoff-export',
+        type: 'button',
+        className: 'oas-btn oas-btn-soft',
+        'data-i18n': 'handoff.exportBtn',
+        'data-i18n-title': 'handoff.exportTitle',
+        text: t('handoff.exportBtn'),
+        title: t('handoff.exportTitle'),
+        on: {
+          click: async () => {
+            try {
+              const docId = shellCtx?.documentId || initialDocId;
+              const data = await shellCtx?.apiClient?.exportHandoff('word', {
+                documentId: docId,
+                workspaceId: shellCtx?.workspaceId || workspaceId,
+                branchId: shellCtx?.branchId || initialBranchId
+              });
+              const artifact = data?.artifact ?? data;
+              const blob = new Blob([JSON.stringify(artifact, null, 2)], { type: 'application/json' });
+              const url = URL.createObjectURL(blob);
+              const a = el('a', { href: url, download: `${docId}.handoff.json` });
+              a.click();
+              URL.revokeObjectURL(url);
+              shellCtx?.showToast(t('handoff.exportSuccess', { name: docId }), 'success');
+              shellCtx?.appendTrace('word.handoff.export', { documentId: docId, schemaVersion: artifact?.schemaVersion });
+            } catch (err) {
+              shellCtx?.showToast(err instanceof Error ? err.message : t('handoff.exportFailed'), 'error');
+            }
+          }
+        }
+      });
+
+      const handoffImportInput = el('input', {
+        type: 'file',
+        accept: '.json,application/json',
+        hidden: true,
+        on: {
+          change: async () => {
+            const file = handoffImportInput.files?.[0];
+            handoffImportInput.value = '';
+            if (!file) return;
+            try {
+              const text = await file.text();
+              const parsed = JSON.parse(text);
+              const artifact = parsed?.artifact ?? parsed;
+              const docId = shellCtx?.documentId || initialDocId;
+              const res = await shellCtx?.apiClient?.importHandoff('word', {
+                workspaceId: shellCtx?.workspaceId || workspaceId,
+                branchId: shellCtx?.branchId || initialBranchId,
+                documentId: docId,
+                handoff: artifact,
+                author: 'human:studio'
+              });
+              if (res?.projection && wordViewer) {
+                wordViewer.render(res.projection);
+              }
+              shellCtx?.showToast(t('handoff.importSuccess', { title: artifact?.title || docId }), 'success');
+              shellCtx?.appendTrace('word.handoff.import', { documentId: docId, inserted: res?.insertedCount });
+              await shellCtx?.refreshTimeline();
+            } catch (err) {
+              shellCtx?.showToast(err instanceof Error ? err.message : t('handoff.importFailed'), 'error');
+            }
+          }
+        }
+      });
+
+      const btnHandoffImport = el('button', {
+        id: 'btn-word-handoff-import',
+        type: 'button',
+        className: 'oas-btn oas-btn-soft',
+        'data-i18n': 'handoff.importBtn',
+        'data-i18n-title': 'handoff.importTitle',
+        text: t('handoff.importBtn'),
+        title: t('handoff.importTitle'),
+        on: { click: () => handoffImportInput.click() }
+      });
+
       return {
         left: [btnToggleOutline],
         center: [modeGroup],
-        right: [btnTemplate, btnMarkdown]
+        right: [btnTemplate, btnHandoffExport, btnHandoffImport, handoffImportInput, btnMarkdown]
       };
     },
 
