@@ -1,0 +1,120 @@
+/* src/Studio.Web.Core/styles/tokens.css
+ * Unified Design Tokens for OfficeAgentStudio 4-Product Split
+ * (ExcelAgent, WordAgent, PdfAgent, PptAgent)
+ */
+
+:root {
+  /* ── Surface & Background Colors ── */
+  --oas-bg-canvas: #f0f4f9;
+  --oas-bg-surface: #ffffff;
+  --oas-bg-subtle: #f8fafd;
+  --oas-bg-hover: #e9eef6;
+  --oas-bg-elevated: rgba(255, 255, 255, 0.94);
+  --oas-bg-backdrop: rgba(15, 23, 42, 0.32);
+
+  /* ── Border Colors ── */
+  --oas-border-soft: rgba(11, 87, 208, 0.09);
+  --oas-border-strong: rgba(11, 87, 208, 0.18);
+  --oas-border-focus: #0b57d0;
+
+  /* ── Text Colors ── */
+  --oas-text-main: #1f1f1f;
+  --oas-text-secondary: #444746;
+  --oas-text-muted: #747775;
+  --oas-text-on-accent: #ffffff;
+
+  /* ── Brand & Semantic Accents ── */
+  --oas-accent: #0b57d0;
+  --oas-accent-hover: #0842a0;
+  --oas-accent-soft: #d3e3fd;
+  --oas-accent-subtle: rgba(11, 87, 208, 0.08);
+
+  --oas-success: #146c2e;
+  --oas-success-soft: #e6f4ea;
+  --oas-warning: #b06000;
+  --oas-warning-soft: #fef7e0;
+  --oas-danger: #b3261e;
+  --oas-danger-soft: #fce8e6;
+  --oas-info: #0284c7;
+  --oas-info-soft: #e0f2fe;
+
+  /* ── Product Modality Accent Tones ── */
+  --oas-tone-excel-bg: #e6f4ea;
+  --oas-tone-excel-fg: #137333;
+  --oas-tone-word-bg: #e8f0fe;
+  --oas-tone-word-fg: #1967d2;
+  --oas-tone-pdf-bg: #fce8e6;
+  --oas-tone-pdf-fg: #c5221f;
+  --oas-tone-ppt-bg: #fef7e0;
+  --oas-tone-ppt-fg: #b06000;
+
+  /* ── Version Graph / Multi-Cursor Lane Palette ── */
+  --oas-lane-0: #4f46e5;
+  --oas-lane-0-soft: rgba(79, 70, 229, 0.12);
+  --oas-lane-1: #059669;
+  --oas-lane-1-soft: rgba(5, 150, 105, 0.12);
+  --oas-lane-2: #d97706;
+  --oas-lane-2-soft: rgba(217, 119, 6, 0.12);
+  --oas-lane-3: #db2777;
+  --oas-lane-3-soft: rgba(219, 39, 119, 0.12);
+  --oas-lane-4: #0284c7;
+  --oas-lane-4-soft: rgba(2, 132, 199, 0.12);
+  --oas-lane-5: #7c3aed;
+  --oas-lane-5-soft: rgba(124, 58, 237, 0.12);
+
+  /* ── Typography ── */
+  --oas-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --oas-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --oas-text-2xs: 10px;
+  --oas-text-xs: 11px;
+  --oas-text-sm: 12px;
+  --oas-text-md: 13px;
+  --oas-text-base: 14px;
+  --oas-text-lg: 16px;
+  --oas-line-tight: 1.3;
+  --oas-line-normal: 1.5;
+
+  /* ── Spacing Scale (4px base) ── */
+  --oas-space-1: 4px;
+  --oas-space-2: 8px;
+  --oas-space-3: 12px;
+  --oas-space-4: 16px;
+  --oas-space-5: 20px;
+  --oas-space-6: 24px;
+
+  /* ── Border Radius Scale ── */
+  --oas-radius-xs: 6px;
+  --oas-radius-sm: 8px;
+  --oas-radius-md: 12px;
+  --oas-radius-lg: 16px;
+  --oas-radius-pill: 999px;
+
+  /* ── Elevation / Shadows ── */
+  --oas-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --oas-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --oas-shadow-lg: 0 12px 32px rgba(11, 87, 208, 0.14), 0 4px 12px rgba(15, 23, 42, 0.08);
+  --oas-shadow-capsule: 0 8px 24px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+
+  /* ── Motion ── */
+  --oas-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --oas-duration-fast: 140ms;
+  --oas-duration-normal: 220ms;
+
+  /* ── Layout Dimensions ── */
+  --oas-topbar-height: 48px;
+  --oas-panel-width: 380px;
+  --oas-panel-min-width: 300px;
+  --oas-panel-max-width: 560px;
+  --oas-resizer-width: 6px;
+
+  /* ── Strict Z-Index Scale (no arbitrary z-index values in components) ── */
+  --oas-z-base: 0;
+  --oas-z-canvas: 1;
+  --oas-z-overlay: 10;
+  --oas-z-capsule: 20;
+  --oas-z-banner: 25;
+  --oas-z-topbar: 30;
+  --oas-z-popover: 40;
+  --oas-z-modal: 50;
+  --oas-z-toast: 60;
+}

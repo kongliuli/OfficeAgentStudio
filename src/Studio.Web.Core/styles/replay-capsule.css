@@ -1,0 +1,203 @@
+/* src/Studio.Web.Core/styles/replay-capsule.css
+ * Bottom Floating Replay Capsule + Multi-Cursor Canvas Overlay + Ghost Pointer
+ * Positioned at the bottom of canvas-stage so it never blocks top viewer toolbars.
+ */
+
+/* ── Bottom Floating Replay Capsule ── */
+.oas-replay-capsule {
+  position: absolute;
+  bottom: var(--oas-space-4);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, calc(100% - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--oas-radius-lg);
+  background: rgba(24, 28, 36, 0.92);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: var(--oas-shadow-capsule);
+  backdrop-filter: blur(12px);
+  z-index: var(--oas-z-capsule);
+}
+
+.oas-replay-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--oas-space-2);
+}
+
+.oas-replay-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.oas-replay-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--oas-radius-pill);
+  background: #38bdf8;
+  flex-shrink: 0;
+  animation: oas-pulse 1.4s infinite ease-in-out;
+}
+
+.oas-replay-capsule.is-paused .oas-replay-dot {
+  background: #f59e0b;
+  animation: none;
+}
+
+.oas-replay-step-text {
+  font-size: var(--oas-text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.oas-replay-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.oas-replay-ctl-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--oas-radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: var(--oas-text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--oas-duration-fast) var(--oas-ease-standard);
+}
+
+.oas-replay-ctl-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.oas-replay-ctl-btn:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+.oas-replay-scrub-row {
+  display: flex;
+  align-items: center;
+  gap: var(--oas-space-2);
+}
+
+.oas-replay-scrub {
+  flex: 1 1 auto;
+  height: 4px;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+.oas-replay-counter {
+  font-size: var(--oas-text-2xs);
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── Live Multi-Cursor Overlay Layer ── */
+.oas-cursors-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: var(--oas-z-overlay);
+}
+
+.oas-cursors-layer.is-hidden {
+  display: none;
+}
+
+.oas-selection-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 2px solid var(--cursor-color, var(--oas-lane-0));
+  background: var(--cursor-bg, var(--oas-lane-0-soft));
+  border-radius: 4px;
+  opacity: 0;
+  transform: translate3d(var(--cursor-x, 0px), var(--cursor-y, 0px), 0);
+  width: var(--cursor-w, 80px);
+  height: var(--cursor-h, 28px);
+  transition: transform 240ms var(--oas-ease-standard),
+    width 240ms var(--oas-ease-standard),
+    height 240ms var(--oas-ease-standard),
+    opacity 180ms ease;
+}
+
+.oas-selection-box.is-visible {
+  opacity: 1;
+}
+
+.oas-selection-badge {
+  position: absolute;
+  top: -20px;
+  left: -2px;
+  padding: 1px 6px;
+  border-radius: 4px 4px 4px 0;
+  background: var(--cursor-color, var(--oas-lane-0));
+  color: #ffffff;
+  font-size: var(--oas-text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.oas-cursor-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  opacity: 0;
+  transform: translate3d(var(--cursor-px, 0px), var(--cursor-py, 0px), 0);
+  transition: transform 240ms var(--oas-ease-standard), opacity 180ms ease;
+}
+
+.oas-cursor-node.is-visible {
+  opacity: 1;
+}
+
+.oas-cursor-head {
+  color: var(--cursor-color, var(--oas-lane-0));
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25));
+}
+
+.oas-cursor-pill {
+  margin-top: 10px;
+  padding: 2px 7px;
+  border-radius: var(--oas-radius-pill);
+  background: var(--cursor-color, var(--oas-lane-0));
+  color: #ffffff;
+  font-size: var(--oas-text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--oas-shadow-sm);
+}
+
+.oas-cursor-pill-status {
+  margin-left: 4px;
+  opacity: 0.88;
+  font-weight: 400;
+}
+
+@keyframes oas-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
