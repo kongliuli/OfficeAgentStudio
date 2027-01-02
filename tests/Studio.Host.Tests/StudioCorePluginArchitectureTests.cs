@@ -134,16 +134,16 @@ public sealed class StudioCorePluginArchitectureTests : IDisposable
         using var sp = services.BuildServiceProvider();
         var registry = sp.GetRequiredService<McpToolRegistry>();
 
-        Assert.Equal(51, registry.GetToolsForKinds(null).Count);
-        Assert.Equal(51, registry.GetToolsForKinds([]).Count);
-        Assert.Equal(51, registry.GetToolsForKinds(["all"]).Count);
+        Assert.Equal(54, registry.GetToolsForKinds(null).Count);
+        Assert.Equal(54, registry.GetToolsForKinds([]).Count);
+        Assert.Equal(54, registry.GetToolsForKinds(["all"]).Count);
 
         var suites = registry.GetRegisteredSuiteKinds().OrderBy(s => s, StringComparer.Ordinal).ToArray();
         Assert.Equal(["excel", "pdf", "ppt", "word"], suites);
 
         Assert.Equal(19, registry.GetToolsForKinds(["excel"]).Count);
         Assert.Equal(17, registry.GetToolsForKinds(["word"]).Count);
-        Assert.Equal(16, registry.GetToolsForKinds(["pdf"]).Count);
+        Assert.Equal(19, registry.GetToolsForKinds(["pdf"]).Count);
         Assert.Equal(17, registry.GetToolsForKinds(["ppt"]).Count);
 
         var wordNames = registry.GetToolsForKinds(["word"])

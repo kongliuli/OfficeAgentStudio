@@ -18,10 +18,18 @@ public sealed class PdfTableLayoutEngine
 
     private sealed record Segment(double Fixed, double Start, double End);
 
-    private sealed record DetectedTable(
+    internal sealed record DetectedTable(
         PdfRectangle Bounds,
         IReadOnlyList<IReadOnlyList<string>> Rows,
         string Markdown);
+
+    internal List<DetectedTable> DetectTableRegionsOnPage(
+        Page page,
+        PdfRectangle pageBox,
+        IReadOnlyList<VisibleWordSlice> words,
+        PdfInspectorOptions options,
+        bool allowBorderless = true) =>
+        DetectTablesOnPage(page, pageBox, words, options, allowBorderless);
 
     public PdfExtractTablesResult ExtractTables(
         string pdfPath,

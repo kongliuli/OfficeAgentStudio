@@ -75,7 +75,7 @@ export class PdfCanvasViewer {
     this.activeColor = '#FACC15';
     this.leftNavOpen = true;
     this.leftNavTab = 'thumbnails'; // 'thumbnails' | 'outline'
-    this.contextDrawerTab = null; // null | 'annotations' | 'forms' | 'redact' | 'alerts'
+    this.contextDrawerTab = null; // null | 'annotations' | 'forms' | 'redact' | 'alerts' | 'compare' | 'layout'
     this.currentPage = 1;
     this.selectedHighlightId = null;
 
@@ -85,6 +85,25 @@ export class PdfCanvasViewer {
     this.formInspection = null;
     this.pendingRedactions = []; // [{ id, pageNumber, bBox, label }]
     this.focusState = null;
+
+    this.availablePdfDocs = [];
+    this.compareBaselineId = documentId;
+    this.compareRevisedId = '';
+    this.compareResult = null;
+    this.compareFilter = 'all';
+    this.showDiffOverlay = true;
+    this.selectedDiffId = null;
+
+    this.layoutAnalysis = null;
+    this.showLayoutOverlay = false;
+    this.visualMode = 'normal';
+    this.focusedRegionId = null;
+
+    this.formsSubTab = 'single';
+    this.batchInputText = '';
+    this.batchOutputPrefix = '';
+    this.batchFlatten = false;
+    this.batchResult = null;
 
     this.pageElements = new Map();
     this.thumbElements = new Map();
@@ -114,6 +133,12 @@ export class PdfCanvasViewer {
       this.selectedHighlightId = null;
       this.currentPage = 1;
       this.isLoaded = false;
+      this.compareBaselineId = documentId;
+      this.compareResult = null;
+      this.selectedDiffId = null;
+      this.layoutAnalysis = null;
+      this.focusedRegionId = null;
+      this.batchResult = null;
     }
   }
 
@@ -217,17 +242,14 @@ export class PdfCanvasViewer {
       });
 
       void this._loadTextLayerBlocks(mySeq);
+      void this._loadLayoutAnalysis(mySeq);
+      void this._refreshAvailablePdfDocs();
     } catch (err) {
       if (mySeq !== this._loadSeq) return;
       const msg = err instanceof Error ? err.message : String(err);
       this.container.innerHTML = `<div class="pdf-error">${escapeHtml(msg)}</div>`;
       this.onTrace('pdf.err', { error: msg });
     }
-  }
-
-  refreshLocale() {
-    if (!this.isLoaded) return;
-    void this.renderShellAndPages();
   }
 
   async applyFocusHighlight({ documentId, pageNumber, bboxes = [], statusLabel = '' }) {
@@ -380,6 +402,7 @@ export class PdfCanvasViewer {
       Object.keys(this.overlay?.formFields ?? {}).length
     );
     const redactCount = this.pendingRedactions.length;
+    const scannedCount = this.layoutAnalysis?.scannedPageCount ?? 0;
 
     const swatchesHtml = HIGHLIGHT_SWATCHES.map((sw) => `
       <button
@@ -418,6 +441,14 @@ export class PdfCanvasViewer {
               <span class="pdf-btn-label">${escapeHtml(t('pdf.tool.redact'))}</span>
               ${redactCount > 0 ? `<span class="pdf-count-pill warn" id="pdf-redact-count">${redactCount}</span>` : `<span class="pdf-count-pill warn" id="pdf-redact-count" hidden>0</span>`}
             </button>
+            <span class="pdf-bar-sep"></span>
+            <button type="button" class="btn-pdf${this.contextDrawerTab === 'compare' ? ' active' : ''}" id="btn-pdf-compare" aria-pressed="${this.contextDrawerTab === 'compare' ? 'true' : 'false'}" title="${escapeHtml(t('pdf.tool.compareTitle'))}">
+              <span class="pdf-btn-label">${escapeHtml(t('pdf.tool.compare'))}</span>
+            </button>
+            <button type="button" class="btn-pdf${this.contextDrawerTab === 'layout' ? ' active' : ''}" id="btn-pdf-layout" aria-pressed="${this.contextDrawerTab === 'layout' ? 'true' : 'false'}" title="${escapeHtml(t('pdf.tool.layoutTitle'))}">
+              <span class="pdf-btn-label">${escapeHtml(t('pdf.tool.layout'))}</span>
+            </button>
+            <button type="button" class="btn-pdf pdf-scanned-pill" id="btn-pdf-scanned-badge"${scannedCount > 0 ? '' : ' hidden'} title="${escapeHtml(t('pdf.tool.layoutTitle'))}">${escapeHtml(t('pdf.tool.scannedBadge', { count: scannedCount }))}</button>
           </div>
 
           <div class="pdf-action-group">
@@ -452,6 +483,7 @@ export class PdfCanvasViewer {
     `;
 
     this.bindToolbarEvents();
+    this._applyVisualModeClass();
     this.renderOutline();
     this.renderContextDrawer();
     await this.setupLazyPageFrames();
@@ -475,8 +507,10 @@ export class PdfCanvasViewer {
     const isRedact = this.activeTool === 'redact' || this.contextDrawerTab === 'redact';
     const isForms = this.contextDrawerTab === 'forms';
     const isAlerts = this.contextDrawerTab === 'alerts';
-    const isHighlight = this.activeTool === 'highlight' && !isForms && !isAlerts;
-    const isSelect = this.activeTool === 'select' && !isAnnotate && !isRedact && !isForms && !isAlerts;
+    const isCompare = this.contextDrawerTab === 'compare';
+    const isLayout = this.contextDrawerTab === 'layout';
+    const isHighlight = this.activeTool === 'highlight' && !isForms && !isAlerts && !isCompare && !isLayout;
+    const isSelect = this.activeTool === 'select' && !isAnnotate && !isRedact && !isForms && !isAlerts && !isCompare && !isLayout;
 
     const setBtn = (el, pressed) => {
       if (!el) return;
@@ -490,6 +524,8 @@ export class PdfCanvasViewer {
     setBtn(this.container.querySelector('[data-pdf-tool="annotate"]'), isAnnotate);
     setBtn(this.container.querySelector('#btn-pdf-forms'), isForms);
     setBtn(this.container.querySelector('[data-pdf-tool="redact"]'), isRedact);
+    setBtn(this.container.querySelector('#btn-pdf-compare'), isCompare);
+    setBtn(this.container.querySelector('#btn-pdf-layout'), isLayout);
     setBtn(this.container.querySelector('#btn-pdf-alerts'), isAlerts);
 
     for (const { frameEl } of this.pageElements.values()) {
@@ -504,7 +540,7 @@ export class PdfCanvasViewer {
       this.contextDrawerTab = 'annotations';
     } else if (tool === 'redact') {
       this.contextDrawerTab = 'redact';
-    } else if (this.contextDrawerTab === 'annotations' || this.contextDrawerTab === 'redact' || this.contextDrawerTab === 'forms') {
+    } else if (this.contextDrawerTab === 'annotations' || this.contextDrawerTab === 'redact' || this.contextDrawerTab === 'forms' || this.contextDrawerTab === 'compare' || this.contextDrawerTab === 'layout') {
       this.contextDrawerTab = null;
     }
     this._syncToolbarStates();
@@ -520,6 +556,65 @@ export class PdfCanvasViewer {
       redactBadge.textContent = String(this.pendingRedactions.length);
       redactBadge.hidden = this.pendingRedactions.length === 0;
     }
+    const scannedBadge = this.container.querySelector('#btn-pdf-scanned-badge');
+    const scannedCount = this.layoutAnalysis?.scannedPageCount ?? 0;
+    if (scannedBadge) {
+      scannedBadge.textContent = t('pdf.tool.scannedBadge', { count: scannedCount });
+      scannedBadge.hidden = scannedCount === 0;
+    }
+  }
+
+  _applyVisualModeClass() {
+    const host = this.container.querySelector('#pdf-pages-host');
+    if (!host) return;
+    host.classList.toggle('pdf-vision-contrast', this.visualMode === 'contrast');
+    host.classList.toggle('pdf-vision-crisp', this.visualMode === 'crisp');
+    host.classList.toggle('pdf-vision-softdark', this.visualMode === 'softdark');
+  }
+
+  async _refreshAvailablePdfDocs() {
+    try {
+      const res = await fetch('/api/workspace/documents');
+      if (!res.ok) return;
+      const data = await res.json();
+      const pdfs = (data.documents ?? []).filter((d) => d.kind === 'pdf');
+      const seen = new Set();
+      const list = [];
+      for (const d of [...pdfs, { documentId: this.documentId, displayName: this.documentId, kind: 'pdf' }]) {
+        if (!d?.documentId || seen.has(d.documentId)) continue;
+        seen.add(d.documentId);
+        list.push(d);
+      }
+      this.availablePdfDocs = list;
+      if (!this.compareBaselineId) this.compareBaselineId = this.documentId;
+      if (this.contextDrawerTab === 'compare') {
+        this.renderContextDrawer();
+      }
+    } catch { /* optional */ }
+  }
+
+  async _loadLayoutAnalysis(mySeq, force = false) {
+    if (!force && this.layoutAnalysis && this.layoutAnalysis.documentId === this.documentId) return;
+    try {
+      const totalPages = this.structure?.pageCount ?? this.overlay?.pageCount ?? 1;
+      const endPage = Math.min(totalPages, 10);
+      const qs = new URLSearchParams({
+        documentId: this.documentId,
+        startPage: '1',
+        endPage: String(endPage),
+        stripHiddenText: 'true'
+      });
+      const res = await fetch(`/api/pdf/layout-analysis?${qs}`);
+      if (!res.ok || mySeq !== this._loadSeq) return;
+      this.layoutAnalysis = await res.json();
+      this.updateToolbarBadges();
+      if (this.showLayoutOverlay) {
+        this.refreshOverlaysOnly();
+      }
+      if (this.contextDrawerTab === 'layout') {
+        this.renderContextDrawer();
+      }
+    } catch { /* optional */ }
   }
 
   _updatePageIndicator() {
@@ -624,6 +719,44 @@ export class PdfCanvasViewer {
       }
       this._syncToolbarStates();
       this._syncGridClasses();
+      this.renderContextDrawer();
+    });
+
+    this.container.querySelector('#btn-pdf-compare')?.addEventListener('click', () => {
+      const opening = this.contextDrawerTab !== 'compare';
+      this.contextDrawerTab = opening ? 'compare' : null;
+      if (opening && (this.activeTool === 'annotate' || this.activeTool === 'redact')) {
+        this.activeTool = 'select';
+      }
+      if (opening) void this._refreshAvailablePdfDocs();
+      this._syncToolbarStates();
+      this._syncGridClasses();
+      this.renderContextDrawer();
+    });
+
+    this.container.querySelector('#btn-pdf-layout')?.addEventListener('click', () => {
+      const opening = this.contextDrawerTab !== 'layout';
+      this.contextDrawerTab = opening ? 'layout' : null;
+      if (opening && (this.activeTool === 'annotate' || this.activeTool === 'redact')) {
+        this.activeTool = 'select';
+      }
+      if (opening && !this.layoutAnalysis) {
+        void this._loadLayoutAnalysis(this._loadSeq);
+      }
+      this._syncToolbarStates();
+      this._syncGridClasses();
+      this.renderContextDrawer();
+    });
+
+    this.container.querySelector('#btn-pdf-scanned-badge')?.addEventListener('click', () => {
+      this.contextDrawerTab = 'layout';
+      this.showLayoutOverlay = true;
+      if (this.activeTool === 'annotate' || this.activeTool === 'redact') {
+        this.activeTool = 'select';
+      }
+      this._syncToolbarStates();
+      this._syncGridClasses();
+      this.refreshOverlaysOnly();
       this.renderContextDrawer();
     });
 
@@ -1312,6 +1445,108 @@ export class PdfCanvasViewer {
       box.textContent = rd.label || 'REDACTED';
       entry.overlayEl.appendChild(box);
     }
+
+    // Multi-document diff highlight boxes
+    if (this.compareResult && this.showDiffOverlay) {
+      const isBaselineView = this.documentId === this.compareResult.baselineDocumentId;
+      const allDiffs = (this.compareResult.pages ?? []).flatMap((p) => p.changes ?? []);
+      for (const item of allDiffs) {
+        if (this.compareFilter !== 'all' && item.changeType !== this.compareFilter) continue;
+        const entry = this.pageElements.get(item.pageNumber);
+        const b = isBaselineView
+          ? (item.baselineBBox ?? item.revisedBBox)
+          : (item.revisedBBox ?? item.baselineBBox);
+        if (!entry || !b) continue;
+        const box = document.createElement('div');
+        const isSelected = this.selectedDiffId && this.selectedDiffId === item.diffId;
+        box.className = `pdf-diff-box ${item.changeType || 'modified'}${isSelected ? ' selected' : ''}`;
+        box.style.left = `${(b.x0 * 100).toFixed(3)}%`;
+        box.style.top = `${(b.y0 * 100).toFixed(3)}%`;
+        box.style.width = `${Math.max(0.6, (b.x1 - b.x0) * 100).toFixed(3)}%`;
+        box.style.height = `${Math.max(0.6, (b.y1 - b.y0) * 100).toFixed(3)}%`;
+        box.title = item.revisedText || item.baselineText || item.changeType;
+        box.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.selectedDiffId = item.diffId;
+          this.contextDrawerTab = 'compare';
+          this._syncToolbarStates();
+          this._syncGridClasses();
+          this.refreshOverlaysOnly();
+          this.renderContextDrawer();
+        });
+        entry.overlayEl.appendChild(box);
+      }
+    }
+
+    // Layout region boxes (reading order + semantic type)
+    if (this.layoutAnalysis && this.showLayoutOverlay) {
+      const hasFocus = Boolean(this.focusedRegionId);
+      for (const page of (this.layoutAnalysis.pages ?? [])) {
+        const entry = this.pageElements.get(page.pageNumber);
+        if (!entry) continue;
+        for (const region of (page.regions ?? [])) {
+          const b = region.bBox ?? region.bbox;
+          if (!b) continue;
+          const isFocused = hasFocus && this.focusedRegionId === region.regionId;
+          const box = document.createElement('div');
+          const safeType = String(region.regionType || 'body').replace(/[^a-z0-9_]/gi, '');
+          box.className = `pdf-layout-box type-${safeType}${isFocused ? ' focused' : (hasFocus ? ' dimmed' : '')}`;
+          box.style.left = `${(b.x0 * 100).toFixed(3)}%`;
+          box.style.top = `${(b.y0 * 100).toFixed(3)}%`;
+          box.style.width = `${Math.max(0.8, (b.x1 - b.x0) * 100).toFixed(3)}%`;
+          box.style.height = `${Math.max(0.8, (b.y1 - b.y0) * 100).toFixed(3)}%`;
+
+          const tag = document.createElement('span');
+          tag.className = 'pdf-layout-tag';
+          tag.textContent = `#${region.readingOrder} ${t(`pdf.layout.regionType.${safeType}`)}`;
+          box.appendChild(tag);
+
+          box.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.focusedRegionId = isFocused ? null : region.regionId;
+            this.contextDrawerTab = 'layout';
+            this._syncToolbarStates();
+            this._syncGridClasses();
+            this.refreshOverlaysOnly();
+            this.renderContextDrawer();
+          });
+          entry.overlayEl.appendChild(box);
+        }
+      }
+    }
+  }
+
+  _parseBatchPreview(rawText) {
+    const trimmed = String(rawText ?? '').trim();
+    if (!trimmed) return { empty: true, recordCount: 0, columns: [], isJson: false, error: null };
+
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const arr = Array.isArray(parsed) ? parsed : [parsed];
+        const cols = new Set();
+        for (const item of arr) {
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            for (const k of Object.keys(item)) cols.add(k);
+          }
+        }
+        return { empty: false, recordCount: arr.length, columns: Array.from(cols), isJson: true, records: arr, error: null };
+      } catch (err) {
+        return { empty: false, recordCount: 0, columns: [], isJson: true, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    // Lightweight CSV header/row preview
+    const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length === 0) return { empty: true, recordCount: 0, columns: [], isJson: false, error: null };
+    const headers = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, '')).filter(Boolean);
+    return {
+      empty: false,
+      recordCount: Math.max(0, lines.length - 1),
+      columns: headers,
+      isJson: false,
+      error: null
+    };
   }
 
   renderFocusLayer() {
@@ -1399,6 +1634,7 @@ export class PdfCanvasViewer {
       });
     } else if (this.contextDrawerTab === 'forms') {
       const inspectedFields = this.formInspection?.fields ?? [];
+      const inspectedByName = new Map(inspectedFields.map((f) => [f.name, f]));
       const overlayFields = this.overlay?.formFields ?? {};
       const merged = new Map();
       for (const f of inspectedFields) {
@@ -1408,69 +1644,585 @@ export class PdfCanvasViewer {
         if (!merged.has(k)) merged.set(k, v);
       }
 
-      const rowsHtml = Array.from(merged.entries()).map(([name, val]) => `
-        <div class="pdf-form-row">
-          <input type="text" class="pdf-form-input" data-form-key value="${escapeHtml(name)}" placeholder="${escapeHtml(t('pdf.drawer.formFieldName'))}" />
-          <input type="text" class="pdf-form-input" data-form-val value="${escapeHtml(val)}" placeholder="${escapeHtml(t('pdf.drawer.formFieldValue'))}" />
-        </div>
-      `).join('');
-
-      sideHost.innerHTML = `
-        <div class="pdf-drawer-head">
-          <div class="pdf-section-title">${escapeHtml(t('pdf.drawer.formsTitle', { count: merged.size }))}</div>
-          ${closeBtnHtml}
-        </div>
-        ${merged.size === 0 ? `<div class="pdf-muted" style="margin-bottom:8px;">${escapeHtml(t('pdf.drawer.formsEmpty'))}</div>` : ''}
-        <div id="pdf-form-rows" class="pdf-form-stack">${rowsHtml}</div>
-        <div class="pdf-drawer-footer">
-          <button type="button" class="soft-btn" id="btn-pdf-form-add">${escapeHtml(t('pdf.drawer.formAddField'))}</button>
-          <button type="button" class="primary-btn flex-1" id="btn-pdf-form-save">${escapeHtml(t('pdf.drawer.formSave'))}</button>
+      const subtabsHtml = `
+        <div class="pdf-drawer-subtabs" role="tablist">
+          <button type="button" class="pdf-subtab-btn${this.formsSubTab === 'single' ? ' active' : ''}" data-forms-subtab="single">${escapeHtml(t('pdf.batch.tabSingle'))}</button>
+          <button type="button" class="pdf-subtab-btn${this.formsSubTab === 'batch' ? ' active' : ''}" data-forms-subtab="batch">${escapeHtml(t('pdf.batch.tabBatch'))}</button>
         </div>
       `;
 
-      sideHost.querySelector('#btn-pdf-form-add')?.addEventListener('click', () => {
-        const rowsHost = sideHost.querySelector('#pdf-form-rows');
-        if (!rowsHost) return;
-        const row = document.createElement('div');
-        row.className = 'pdf-form-row';
-        row.innerHTML = `
-          <input type="text" class="pdf-form-input" data-form-key placeholder="${escapeHtml(t('pdf.drawer.formFieldName'))}" />
-          <input type="text" class="pdf-form-input" data-form-val placeholder="${escapeHtml(t('pdf.drawer.formFieldValue'))}" />
+      if (this.formsSubTab === 'single') {
+        const rowsHtml = Array.from(merged.entries()).map(([name, val]) => {
+          const meta = inspectedByName.get(name);
+          const metaTags = meta ? `
+            <div class="pdf-field-meta-row">
+              <span class="pdf-meta-tag">${escapeHtml(meta.fieldType || 'text')}</span>
+              ${meta.pageNumber ? `<span class="pdf-meta-tag">P.${meta.pageNumber}</span>` : ''}
+              ${meta.required ? `<span class="pdf-meta-tag req">${escapeHtml(t('pdf.batch.requiredBadge'))}</span>` : ''}
+              ${meta.readOnly ? `<span class="pdf-meta-tag warn">${escapeHtml(t('pdf.batch.readonlyBadge'))}</span>` : ''}
+            </div>
+          ` : '';
+          return `
+            <div class="pdf-form-row-wrap">
+              ${metaTags}
+              <div class="pdf-form-row">
+                <input type="text" class="pdf-form-input" data-form-key value="${escapeHtml(name)}" placeholder="${escapeHtml(t('pdf.drawer.formFieldName'))}" />
+                <input type="text" class="pdf-form-input" data-form-val value="${escapeHtml(val)}" placeholder="${escapeHtml(t('pdf.drawer.formFieldValue'))}"${meta?.readOnly ? ' readonly' : ''} />
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        sideHost.innerHTML = `
+          <div class="pdf-drawer-head">
+            <div class="pdf-section-title">${escapeHtml(t('pdf.drawer.formsTitle', { count: merged.size }))}</div>
+            ${closeBtnHtml}
+          </div>
+          ${subtabsHtml}
+          ${merged.size === 0 ? `<div class="pdf-muted pdf-drawer-gap">${escapeHtml(t('pdf.drawer.formsEmpty'))}</div>` : ''}
+          <div id="pdf-form-rows" class="pdf-form-stack">${rowsHtml}</div>
+          <div class="pdf-drawer-footer">
+            <button type="button" class="soft-btn" id="btn-pdf-form-add">${escapeHtml(t('pdf.drawer.formAddField'))}</button>
+            <button type="button" class="primary-btn flex-1" id="btn-pdf-form-save">${escapeHtml(t('pdf.drawer.formSave'))}</button>
+          </div>
         `;
-        rowsHost.appendChild(row);
-        row.querySelector('[data-form-key]')?.focus();
+
+        sideHost.querySelector('#btn-pdf-form-add')?.addEventListener('click', () => {
+          const rowsHost = sideHost.querySelector('#pdf-form-rows');
+          if (!rowsHost) return;
+          const row = document.createElement('div');
+          row.className = 'pdf-form-row';
+          row.innerHTML = `
+            <input type="text" class="pdf-form-input" data-form-key placeholder="${escapeHtml(t('pdf.drawer.formFieldName'))}" />
+            <input type="text" class="pdf-form-input" data-form-val placeholder="${escapeHtml(t('pdf.drawer.formFieldValue'))}" />
+          `;
+          rowsHost.appendChild(row);
+          row.querySelector('[data-form-key]')?.focus();
+        });
+
+        sideHost.querySelector('#btn-pdf-form-save')?.addEventListener('click', async () => {
+          const fields = {};
+          sideHost.querySelectorAll('.pdf-form-row').forEach((row) => {
+            const k = row.querySelector('[data-form-key]')?.value?.trim();
+            const v = row.querySelector('[data-form-val]')?.value ?? '';
+            if (k) fields[k] = v;
+          });
+          const res = await fetch('/api/pdf/organize', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              workspaceId: this.workspaceId,
+              branchId: this.branchId,
+              documentId: this.documentId,
+              action: 'fill_form',
+              formFields: fields,
+              author: 'human:studio'
+            })
+          });
+          const payload = await res.json();
+          if (!res.ok) {
+            this.onToast(t('wb.toast.failed', { error: payload.error || res.status }), 'error');
+            return;
+          }
+          if (payload.track?.overlayState) {
+            this.overlay = payload.track.overlayState;
+          }
+          this.onToast(t('pdf.drawer.formSaved', { count: Object.keys(fields).length }), 'success');
+          this.renderContextDrawer();
+          await this.onMutated(payload);
+        });
+      } else {
+        const preview = this._parseBatchPreview(this.batchInputText);
+        const knownFieldSet = new Set(inspectedFields.map((f) => f.name.toLowerCase()));
+        const matchedCols = preview.columns.filter((c) => knownFieldSet.has(c.toLowerCase()));
+        const unmappedCols = preview.columns.filter((c) => !knownFieldSet.has(c.toLowerCase()));
+
+        let previewHtml = '';
+        if (!preview.empty) {
+          if (preview.error) {
+            previewHtml = `<div class="pdf-info-banner warn">${escapeHtml(t('pdf.batch.parseError', { error: preview.error }))}</div>`;
+          } else {
+            previewHtml = `
+              <div class="pdf-info-banner">
+                <div>${escapeHtml(t('pdf.batch.preview', { records: preview.recordCount, matched: matchedCols.length, cols: preview.columns.length }))}</div>
+                ${unmappedCols.length > 0 ? `<div class="pdf-muted">${escapeHtml(t('pdf.batch.unmapped', { cols: unmappedCols.join(', ') }))}</div>` : ''}
+              </div>
+            `;
+          }
+        }
+
+        const resultsHtml = (this.batchResult?.items ?? []).map((r) => {
+          const hasWarn = (r.missingRequiredFields?.length ?? 0) > 0 || (r.warnings?.length ?? 0) > 0;
+          const statusCls = r.status === 'failed' ? 'req' : (hasWarn ? 'warn' : 'ok');
+          const statusLabel = r.status === 'failed'
+            ? t('pdf.batch.statusErr')
+            : (hasWarn ? t('pdf.batch.statusWarn') : t('pdf.batch.statusOk'));
+          const dlUrl = r.downloadUrl || `/api/pdf/file?${new URLSearchParams({ documentId: r.outputDocumentId })}`;
+          return `
+            <div class="pdf-card">
+              <div class="pdf-card-head">
+                <strong>#${r.recordIndex} · ${escapeHtml(r.outputDocumentId)}</strong>
+                <span class="pdf-meta-tag ${statusCls}">${escapeHtml(statusLabel)}</span>
+              </div>
+              ${(r.missingRequiredFields?.length ?? 0) > 0 ? `<div class="pdf-diff-line-old">${escapeHtml(t('pdf.batch.missingReq', { fields: r.missingRequiredFields.join(', ') }))}</div>` : ''}
+              ${r.error ? `<div class="pdf-diff-line-old">${escapeHtml(r.error)}</div>` : ''}
+              ${r.status !== 'failed' ? `
+                <div class="pdf-result-actions">
+                  <button type="button" class="pdf-mini-link-btn" data-batch-open="${escapeHtml(r.outputDocumentId)}">${escapeHtml(t('pdf.batch.open'))}</button>
+                  <a class="pdf-mini-link-btn" href="${escapeHtml(dlUrl)}" download="${escapeHtml(r.outputDocumentId)}.pdf">${escapeHtml(t('pdf.batch.download'))}</a>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+
+        sideHost.innerHTML = `
+          <div class="pdf-drawer-head">
+            <div class="pdf-section-title">${escapeHtml(t('pdf.drawer.formsTitle', { count: merged.size }))}</div>
+            ${closeBtnHtml}
+          </div>
+          ${subtabsHtml}
+          <div class="pdf-muted">${escapeHtml(t('pdf.batch.hint'))}</div>
+          <div class="pdf-inline-row">
+            <button type="button" class="soft-btn" id="btn-pdf-batch-import">${escapeHtml(t('pdf.batch.importFile'))}</button>
+            <input type="file" id="input-pdf-batch-file" accept=".json,.csv,text/csv,application/json" hidden />
+          </div>
+          <textarea class="pdf-batch-textarea" id="pdf-batch-input" placeholder="${escapeHtml(t('pdf.batch.inputPh'))}">${escapeHtml(this.batchInputText)}</textarea>
+          <div id="pdf-batch-preview-host">${previewHtml}</div>
+          <input type="text" class="pdf-form-input" id="pdf-batch-prefix" value="${escapeHtml(this.batchOutputPrefix)}" placeholder="${escapeHtml(t('pdf.batch.prefixPh'))}" />
+          <label class="pdf-toggle-row">
+            <input type="checkbox" id="pdf-batch-flatten"${this.batchFlatten ? ' checked' : ''} />
+            <span>${escapeHtml(t('pdf.batch.flatten'))}</span>
+          </label>
+          <button type="button" class="primary-btn" id="btn-pdf-batch-run">${escapeHtml(t('pdf.batch.run'))}</button>
+          ${resultsHtml ? `<div class="pdf-card-stack">${resultsHtml}</div>` : ''}
+        `;
+
+        const fileInput = sideHost.querySelector('#input-pdf-batch-file');
+        sideHost.querySelector('#btn-pdf-batch-import')?.addEventListener('click', () => fileInput?.click());
+        fileInput?.addEventListener('change', async () => {
+          const f = fileInput.files?.[0];
+          if (!f) return;
+          this.batchInputText = await f.text();
+          this.renderContextDrawer();
+        });
+
+        sideHost.querySelector('#pdf-batch-input')?.addEventListener('input', (e) => {
+          this.batchInputText = e.target.value;
+          const p = this._parseBatchPreview(this.batchInputText);
+          const host = sideHost.querySelector('#pdf-batch-preview-host');
+          if (!host) return;
+          if (p.empty) {
+            host.innerHTML = '';
+          } else if (p.error) {
+            host.innerHTML = `<div class="pdf-info-banner warn">${escapeHtml(t('pdf.batch.parseError', { error: p.error }))}</div>`;
+          } else {
+            const matched = p.columns.filter((c) => knownFieldSet.has(c.toLowerCase()));
+            const unmapped = p.columns.filter((c) => !knownFieldSet.has(c.toLowerCase()));
+            host.innerHTML = `
+              <div class="pdf-info-banner">
+                <div>${escapeHtml(t('pdf.batch.preview', { records: p.recordCount, matched: matched.length, cols: p.columns.length }))}</div>
+                ${unmapped.length > 0 ? `<div class="pdf-muted">${escapeHtml(t('pdf.batch.unmapped', { cols: unmapped.join(', ') }))}</div>` : ''}
+              </div>
+            `;
+          }
+        });
+
+        sideHost.querySelector('#pdf-batch-prefix')?.addEventListener('input', (e) => {
+          this.batchOutputPrefix = e.target.value;
+        });
+
+        sideHost.querySelector('#pdf-batch-flatten')?.addEventListener('change', (e) => {
+          this.batchFlatten = Boolean(e.target.checked);
+        });
+
+        const runBtn = sideHost.querySelector('#btn-pdf-batch-run');
+        runBtn?.addEventListener('click', async () => {
+          const raw = this.batchInputText.trim();
+          if (!raw) {
+            this.onToast(t('pdf.batch.emptyInput'), 'error');
+            return;
+          }
+          const parsed = this._parseBatchPreview(raw);
+          if (parsed.error) {
+            this.onToast(t('pdf.batch.parseError', { error: parsed.error }), 'error');
+            return;
+          }
+
+          runBtn.disabled = true;
+          runBtn.textContent = t('pdf.batch.running');
+          try {
+            const body = {
+              workspaceId: this.workspaceId,
+              branchId: this.branchId,
+              documentId: this.documentId,
+              outputPrefix: this.batchOutputPrefix.trim() || null,
+              flatten: this.batchFlatten,
+              author: 'human:studio'
+            };
+            if (parsed.isJson) {
+              body.records = parsed.records;
+            } else {
+              body.csvContent = raw;
+            }
+
+            const res = await fetch('/api/pdf/forms/batch-fill', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body)
+            });
+            const payload = await res.json();
+            if (!res.ok) {
+              this.onToast(t('wb.toast.failed', { error: payload.error || res.status }), 'error');
+              return;
+            }
+            this.batchResult = payload;
+            this.onToast(t('pdf.batch.done', { ok: payload.succeededCount ?? 0, total: payload.totalRecords ?? 0 }), 'success');
+            this.onTrace('pdf.batch_fill', { total: payload.totalRecords, ok: payload.succeededCount });
+            await this._refreshAvailablePdfDocs();
+            this.renderContextDrawer();
+            await this.onMutated(payload);
+          } finally {
+            runBtn.disabled = false;
+            runBtn.textContent = t('pdf.batch.run');
+          }
+        });
+
+        sideHost.querySelectorAll('[data-batch-open]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const docId = btn.getAttribute('data-batch-open');
+            if (!docId) return;
+            this.setDocument(docId);
+            await this.load(true);
+          });
+        });
+      }
+
+      sideHost.querySelectorAll('[data-forms-subtab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = btn.getAttribute('data-forms-subtab');
+          if (!next || next === this.formsSubTab) return;
+          this.formsSubTab = next;
+          this.renderContextDrawer();
+        });
+      });
+    } else if (this.contextDrawerTab === 'compare') {
+      const docs = this.availablePdfDocs.length > 0
+        ? this.availablePdfDocs
+        : [{ documentId: this.documentId, displayName: this.documentId }];
+      const baselineOptions = docs.map((d) => `<option value="${escapeHtml(d.documentId)}"${d.documentId === this.compareBaselineId ? ' selected' : ''}>${escapeHtml(d.displayName || d.documentId)}</option>`).join('');
+      const revisedOptions = [
+        `<option value="">${escapeHtml(t('pdf.compare.selectDoc'))}</option>`,
+        ...docs.map((d) => `<option value="${escapeHtml(d.documentId)}"${d.documentId === this.compareRevisedId ? ' selected' : ''}>${escapeHtml(d.displayName || d.documentId)}</option>`)
+      ].join('');
+
+      const res = this.compareResult;
+      const items = (res?.pages ?? []).flatMap((p) => p.changes ?? []);
+      const filteredItems = this.compareFilter === 'all'
+        ? items
+        : items.filter((it) => it.changeType === this.compareFilter);
+
+      let summaryHtml = `<div class="pdf-muted">${escapeHtml(t('pdf.compare.emptyHint'))}</div>`;
+      if (res) {
+        if (res.totalChanges === 0) {
+          summaryHtml = `<div class="pdf-info-banner ok">${escapeHtml(t('pdf.compare.noDiff'))}</div>`;
+        } else {
+          summaryHtml = `<div class="pdf-info-banner warn">${escapeHtml(t('pdf.compare.summary', {
+            total: res.totalChanges,
+            added: res.addedCount,
+            removed: res.removedCount,
+            modified: res.modifiedCount,
+            pages: res.changedPageCount
+          }))}</div>`;
+        }
+      }
+
+      const filtersHtml = res ? `
+        <label class="pdf-toggle-row">
+          <input type="checkbox" id="pdf-compare-overlay-toggle"${this.showDiffOverlay ? ' checked' : ''} />
+          <span>${escapeHtml(t('pdf.compare.showOverlay'))}</span>
+        </label>
+        <div class="pdf-chip-row">
+          <button type="button" class="pdf-filter-chip${this.compareFilter === 'all' ? ' active' : ''}" data-diff-filter="all">${escapeHtml(t('pdf.compare.filterAll', { count: res.totalChanges }))}</button>
+          <button type="button" class="pdf-filter-chip tone-added${this.compareFilter === 'added' ? ' active' : ''}" data-diff-filter="added">${escapeHtml(t('pdf.compare.filterAdded', { count: res.addedCount }))}</button>
+          <button type="button" class="pdf-filter-chip tone-removed${this.compareFilter === 'removed' ? ' active' : ''}" data-diff-filter="removed">${escapeHtml(t('pdf.compare.filterRemoved', { count: res.removedCount }))}</button>
+          <button type="button" class="pdf-filter-chip tone-modified${this.compareFilter === 'modified' ? ' active' : ''}" data-diff-filter="modified">${escapeHtml(t('pdf.compare.filterModified', { count: res.modifiedCount }))}</button>
+        </div>
+      ` : '';
+
+      const diffCardsHtml = filteredItems.map((it) => {
+        const isSelected = this.selectedDiffId && this.selectedDiffId === it.diffId;
+        const typeKey = it.changeType === 'added'
+          ? 'pdf.compare.typeAdded'
+          : (it.changeType === 'removed' ? 'pdf.compare.typeRemoved' : 'pdf.compare.typeModified');
+        return `
+          <div class="pdf-card clickable${isSelected ? ' selected' : ''}" data-diff-id="${escapeHtml(it.diffId)}" data-diff-page="${it.pageNumber}">
+            <div class="pdf-card-head">
+              <span class="pdf-diff-badge ${escapeHtml(it.changeType)}">${escapeHtml(t(typeKey))}</span>
+              <span class="pdf-muted">P.${it.pageNumber}</span>
+            </div>
+            ${it.baselineText ? `<div class="pdf-diff-line-old">${escapeHtml(it.baselineText)}</div>` : ''}
+            ${it.revisedText ? `<div class="pdf-diff-line-new">${escapeHtml(it.revisedText)}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      sideHost.innerHTML = `
+        <div class="pdf-drawer-head">
+          <div class="pdf-section-title">${escapeHtml(t('pdf.compare.title'))}</div>
+          ${closeBtnHtml}
+        </div>
+        <label class="pdf-field-label">
+          <span>${escapeHtml(t('pdf.compare.baseline'))}</span>
+          <select class="pdf-form-input" id="pdf-compare-baseline">${baselineOptions}</select>
+        </label>
+        <label class="pdf-field-label">
+          <span>${escapeHtml(t('pdf.compare.revised'))}</span>
+          <div class="pdf-inline-row">
+            <select class="pdf-form-input flex-1" id="pdf-compare-revised">${revisedOptions}</select>
+            <button type="button" class="soft-btn" id="btn-pdf-compare-upload">${escapeHtml(t('pdf.compare.uploadRevised'))}</button>
+            <input type="file" id="input-pdf-compare-file" accept=".pdf,application/pdf" hidden />
+          </div>
+        </label>
+        <button type="button" class="primary-btn" id="btn-pdf-compare-run">${escapeHtml(t('pdf.compare.run'))}</button>
+        ${summaryHtml}
+        ${filtersHtml}
+        <div class="pdf-card-stack">${diffCardsHtml}</div>
+      `;
+
+      sideHost.querySelector('#pdf-compare-baseline')?.addEventListener('change', (e) => {
+        this.compareBaselineId = e.target.value;
+      });
+      sideHost.querySelector('#pdf-compare-revised')?.addEventListener('change', (e) => {
+        this.compareRevisedId = e.target.value;
       });
 
-      sideHost.querySelector('#btn-pdf-form-save')?.addEventListener('click', async () => {
-        const fields = {};
-        sideHost.querySelectorAll('.pdf-form-row').forEach((row) => {
-          const k = row.querySelector('[data-form-key]')?.value?.trim();
-          const v = row.querySelector('[data-form-val]')?.value ?? '';
-          if (k) fields[k] = v;
-        });
-        const res = await fetch('/api/pdf/organize', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            workspaceId: this.workspaceId,
-            branchId: this.branchId,
-            documentId: this.documentId,
-            action: 'fill_form',
-            formFields: fields,
-            author: 'human:studio'
-          })
-        });
-        const payload = await res.json();
-        if (!res.ok) {
-          this.onToast(t('wb.toast.failed', { error: payload.error || res.status }), 'error');
+      const uploadBtn = sideHost.querySelector('#btn-pdf-compare-upload');
+      const uploadInput = sideHost.querySelector('#input-pdf-compare-file');
+      uploadBtn?.addEventListener('click', () => uploadInput?.click());
+      uploadInput?.addEventListener('change', async () => {
+        const file = uploadInput.files?.[0];
+        if (!file) return;
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = t('pdf.compare.uploading');
+        try {
+          const form = new FormData();
+          form.append('file', file);
+          form.append('workspaceId', this.workspaceId);
+          form.append('branchId', this.branchId);
+          const upRes = await fetch('/api/workspace/documents/upload', { method: 'POST', body: form });
+          const payload = await upRes.json();
+          if (!upRes.ok || !payload.document?.documentId) {
+            this.onToast(t('wb.toast.failed', { error: payload.error || upRes.status }), 'error');
+            return;
+          }
+          this.compareRevisedId = payload.document.documentId;
+          await this._refreshAvailablePdfDocs();
+          this.onToast(t('pdf.compare.uploadedToast', { docId: this.compareRevisedId }), 'success');
+          this.renderContextDrawer();
+        } finally {
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = t('pdf.compare.uploadRevised');
+        }
+      });
+
+      const runCompareBtn = sideHost.querySelector('#btn-pdf-compare-run');
+      runCompareBtn?.addEventListener('click', async () => {
+        if (!this.compareRevisedId) {
+          this.onToast(t('pdf.compare.needRevised'), 'error');
           return;
         }
-        if (payload.track?.overlayState) {
-          this.overlay = payload.track.overlayState;
+        runCompareBtn.disabled = true;
+        runCompareBtn.textContent = t('pdf.compare.running');
+        try {
+          const cmpRes = await fetch('/api/pdf/compare', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              baselineDocumentId: this.compareBaselineId || this.documentId,
+              revisedDocumentId: this.compareRevisedId,
+              startPage: 1,
+              ignoreWhitespace: true,
+              ignoreCase: false
+            })
+          });
+          const payload = await cmpRes.json();
+          if (!cmpRes.ok) {
+            this.onToast(t('wb.toast.failed', { error: payload.error || cmpRes.status }), 'error');
+            return;
+          }
+          this.compareResult = payload;
+          this.compareFilter = 'all';
+          this.showDiffOverlay = true;
+          const firstDiff = (payload.pages ?? []).flatMap((p) => p.changes ?? [])[0];
+          this.selectedDiffId = firstDiff?.diffId ?? null;
+          this.onTrace('pdf.compare', { totalChanges: payload.totalChanges });
+          this.refreshOverlaysOnly();
+          this.renderContextDrawer();
+        } finally {
+          runCompareBtn.disabled = false;
+          runCompareBtn.textContent = t('pdf.compare.run');
         }
-        this.onToast(t('pdf.drawer.formSaved', { count: Object.keys(fields).length }), 'success');
+      });
+
+      sideHost.querySelector('#pdf-compare-overlay-toggle')?.addEventListener('change', (e) => {
+        this.showDiffOverlay = Boolean(e.target.checked);
+        this.refreshOverlaysOnly();
+      });
+
+      sideHost.querySelectorAll('[data-diff-filter]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          this.compareFilter = chip.getAttribute('data-diff-filter') || 'all';
+          this.refreshOverlaysOnly();
+          this.renderContextDrawer();
+        });
+      });
+
+      sideHost.querySelectorAll('[data-diff-id]').forEach((card) => {
+        card.addEventListener('click', () => {
+          this.selectedDiffId = card.getAttribute('data-diff-id') || null;
+          this.showDiffOverlay = true;
+          const p = Number(card.getAttribute('data-diff-page'));
+          this.refreshOverlaysOnly();
+          this.renderContextDrawer();
+          if (p) this.scrollToPage(p);
+        });
+      });
+    } else if (this.contextDrawerTab === 'layout') {
+      const analysis = this.layoutAnalysis;
+      const pages = analysis?.pages ?? [];
+      const curPageLayout = pages.find((p) => p.pageNumber === this.currentPage) ?? pages[0] ?? null;
+      const regions = curPageLayout?.regions ?? [];
+      const totalRegions = pages.reduce((acc, p) => acc + (p.regions?.length ?? 0), 0);
+
+      let bannerHtml = `<div class="pdf-muted">${escapeHtml(t('pdf.layout.analyzing'))}</div>`;
+      if (analysis) {
+        if (analysis.scannedPageCount > 0) {
+          bannerHtml = `<div class="pdf-info-banner warn">${escapeHtml(t('pdf.layout.scannedAlert', {
+            count: analysis.scannedPageCount,
+            pages: (analysis.scannedPageNumbers ?? []).join(', ')
+          }))}</div>`;
+        } else {
+          bannerHtml = `<div class="pdf-info-banner ok">${escapeHtml(t('pdf.layout.nativeOk', { regions: totalRegions }))}</div>`;
+        }
+      }
+
+      const metricsHtml = curPageLayout ? `
+        <div class="pdf-muted">${escapeHtml(t('pdf.layout.metrics', {
+          page: curPageLayout.pageNumber,
+          chars: curPageLayout.extractableCharCount ?? 0,
+          imgPct: Math.round((curPageLayout.imageCoverageRatio ?? 0) * 100)
+        }))}</div>
+      ` : '';
+
+      const visualModes = [
+        { id: 'normal', key: 'pdf.layout.modeNormal' },
+        { id: 'contrast', key: 'pdf.layout.modeContrast' },
+        { id: 'crisp', key: 'pdf.layout.modeCrisp' },
+        { id: 'softdark', key: 'pdf.layout.modeSoftDark' }
+      ];
+      const modesHtml = visualModes.map((m) => `
+        <button type="button" class="pdf-filter-chip${this.visualMode === m.id ? ' active' : ''}" data-vision-mode="${m.id}">${escapeHtml(t(m.key))}</button>
+      `).join('');
+
+      const regionsHtml = regions.length === 0
+        ? `<div class="pdf-muted">${escapeHtml(t('pdf.layout.noRegions'))}</div>`
+        : regions.map((r) => {
+            const safeType = String(r.regionType || 'body').replace(/[^a-z0-9_]/gi, '');
+            const isFocused = this.focusedRegionId && this.focusedRegionId === r.regionId;
+            return `
+              <div class="pdf-card clickable${isFocused ? ' selected' : ''}" data-region-id="${escapeHtml(r.regionId)}" data-region-page="${curPageLayout.pageNumber}">
+                <div class="pdf-card-head">
+                  <strong>#${r.readingOrder} · ${escapeHtml(t(`pdf.layout.regionType.${safeType}`))}</strong>
+                  <span class="pdf-meta-tag">${Math.round((r.confidence ?? 0) * 100)}%</span>
+                </div>
+                ${r.textPreview ? `<div class="pdf-card-body">${escapeHtml(r.textPreview)}</div>` : ''}
+              </div>
+            `;
+          }).join('');
+
+      sideHost.innerHTML = `
+        <div class="pdf-drawer-head">
+          <div class="pdf-section-title">${escapeHtml(t('pdf.layout.title'))}</div>
+          ${closeBtnHtml}
+        </div>
+        ${bannerHtml}
+        ${metricsHtml}
+        <div class="pdf-inline-row">
+          <label class="pdf-toggle-row flex-1">
+            <input type="checkbox" id="pdf-layout-overlay-toggle"${this.showLayoutOverlay ? ' checked' : ''} />
+            <span>${escapeHtml(t('pdf.layout.overlayToggle'))}</span>
+          </label>
+          <button type="button" class="soft-btn" id="btn-pdf-layout-refresh">${escapeHtml(t('pdf.layout.refresh'))}</button>
+        </div>
+        <div class="pdf-field-label">
+          <span>${escapeHtml(t('pdf.layout.visualMode'))}</span>
+          <div class="pdf-chip-row">${modesHtml}</div>
+        </div>
+        <div class="pdf-inline-row">
+          <button type="button" class="soft-btn flex-1" id="btn-pdf-region-prev"${regions.length === 0 ? ' disabled' : ''}>${escapeHtml(t('pdf.layout.prevRegion'))}</button>
+          <button type="button" class="soft-btn flex-1" id="btn-pdf-region-next"${regions.length === 0 ? ' disabled' : ''}>${escapeHtml(t('pdf.layout.nextRegion'))}</button>
+          <button type="button" class="soft-btn" id="btn-pdf-region-clear"${this.focusedRegionId ? '' : ' disabled'}>${escapeHtml(t('pdf.layout.clearFocus'))}</button>
+        </div>
+        <div class="pdf-card-stack">${regionsHtml}</div>
+      `;
+
+      sideHost.querySelector('#pdf-layout-overlay-toggle')?.addEventListener('change', (e) => {
+        this.showLayoutOverlay = Boolean(e.target.checked);
+        this.refreshOverlaysOnly();
+      });
+
+      const refreshBtn = sideHost.querySelector('#btn-pdf-layout-refresh');
+      refreshBtn?.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = t('pdf.layout.analyzing');
+        try {
+          await this._loadLayoutAnalysis(this._loadSeq, true);
+        } finally {
+          refreshBtn.disabled = false;
+          refreshBtn.textContent = t('pdf.layout.refresh');
+        }
+      });
+
+      sideHost.querySelectorAll('[data-vision-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.visualMode = btn.getAttribute('data-vision-mode') || 'normal';
+          this._applyVisualModeClass();
+          this.renderContextDrawer();
+        });
+      });
+
+      const stepRegion = (delta) => {
+        if (regions.length === 0) return;
+        const idx = regions.findIndex((r) => r.regionId === this.focusedRegionId);
+        const nextIdx = idx < 0
+          ? (delta > 0 ? 0 : regions.length - 1)
+          : (idx + delta + regions.length) % regions.length;
+        this.focusedRegionId = regions[nextIdx].regionId;
+        this.showLayoutOverlay = true;
+        this.refreshOverlaysOnly();
         this.renderContextDrawer();
-        await this.onMutated(payload);
+        if (curPageLayout?.pageNumber) this.scrollToPage(curPageLayout.pageNumber);
+      };
+
+      sideHost.querySelector('#btn-pdf-region-prev')?.addEventListener('click', () => stepRegion(-1));
+      sideHost.querySelector('#btn-pdf-region-next')?.addEventListener('click', () => stepRegion(1));
+      sideHost.querySelector('#btn-pdf-region-clear')?.addEventListener('click', () => {
+        this.focusedRegionId = null;
+        this.refreshOverlaysOnly();
+        this.renderContextDrawer();
+      });
+
+      sideHost.querySelectorAll('[data-region-id]').forEach((card) => {
+        card.addEventListener('click', () => {
+          const rid = card.getAttribute('data-region-id');
+          this.focusedRegionId = this.focusedRegionId === rid ? null : rid;
+          this.showLayoutOverlay = true;
+          const p = Number(card.getAttribute('data-region-page'));
+          this.refreshOverlaysOnly();
+          this.renderContextDrawer();
+          if (p) this.scrollToPage(p);
+        });
       });
     } else if (this.contextDrawerTab === 'redact') {
       const itemsHtml = this.pendingRedactions.map((rd, idx) => `
@@ -1614,6 +2366,13 @@ export class PdfCanvasViewer {
     setTitle('#btn-pdf-forms', t('pdf.tool.formTitle'));
     setText('[data-pdf-tool="redact"] .pdf-btn-label', t('pdf.tool.redact'));
     setTitle('[data-pdf-tool="redact"]', t('pdf.tool.redactTitle'));
+    setText('#btn-pdf-compare .pdf-btn-label', t('pdf.tool.compare'));
+    setTitle('#btn-pdf-compare', t('pdf.tool.compareTitle'));
+    setText('#btn-pdf-layout .pdf-btn-label', t('pdf.tool.layout'));
+    setTitle('#btn-pdf-layout', t('pdf.tool.layoutTitle'));
+    const scannedCount = this.layoutAnalysis?.scannedPageCount ?? 0;
+    setText('#btn-pdf-scanned-badge', t('pdf.tool.scannedBadge', { count: scannedCount }));
+    setTitle('#btn-pdf-scanned-badge', t('pdf.tool.layoutTitle'));
     setTitle('#btn-pdf-prev-page', t('pdf.tool.prevPage'));
     setTitle('#btn-pdf-next-page', t('pdf.tool.nextPage'));
     setTitle('[data-pdf-zoom="out"]', t('pdf.tool.zoomOut'));

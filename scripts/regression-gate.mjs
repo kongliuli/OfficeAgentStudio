@@ -99,13 +99,13 @@ function checkDocsSyncAndHygiene() {
     }
   }
 
-  // 4. Verify active docs reflect v2.1.0, 51 MCP tools, 14 skills, and 4-product topology
+  // 4. Verify active docs reflect v2.1.0, 54 MCP tools, 14 skills, and 4-product topology
   const docRequirements = [
-    { file: 'README.md', mustContain: ['v2.1.0', '51', '14', 'ExcelAgent', 'WordAgent', 'PdfAgent', 'PptAgent', '5181', '5184'] },
-    { file: 'README.en.md', mustContain: ['v2.1.0', '51', '14', 'ExcelAgent', 'WordAgent', 'PdfAgent', 'PptAgent', '5181', '5184'] },
-    { file: 'docs/agent-integration.md', mustContain: ['2.1.0', '51', '14', '5181', '5182', '5183', '5184', '/mcp/excel', '/mcp/word', '/mcp/pdf', '/mcp/ppt'] },
+    { file: 'README.md', mustContain: ['v2.1.0', '54', '14', 'ExcelAgent', 'WordAgent', 'PdfAgent', 'PptAgent', '5181', '5184'] },
+    { file: 'README.en.md', mustContain: ['v2.1.0', '54', '14', 'ExcelAgent', 'WordAgent', 'PdfAgent', 'PptAgent', '5181', '5184'] },
+    { file: 'docs/agent-integration.md', mustContain: ['2.1.0', '54', '14', '5181', '5182', '5183', '5184', '/mcp/excel', '/mcp/word', '/mcp/pdf', '/mcp/ppt'] },
     { file: 'docs/QUICKSTART.md', mustContain: ['2.1.0', '5181', '5184', 'regression-gate.mjs'] },
-    { file: 'CHANGELOG.md', mustContain: ['v2.1.0', 'WordDeepEngine', '51', '14'] }
+    { file: 'CHANGELOG.md', mustContain: ['v2.1.0', 'WordDeepEngine', '54', '14'] }
   ];
 
   for (const { file, mustContain } of docRequirements) {
