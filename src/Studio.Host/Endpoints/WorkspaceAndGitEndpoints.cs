@@ -443,21 +443,12 @@ public static class WorkspaceAndGitEndpoints
             }
         });
 
-        app.MapPost("/api/chat", async (
+        app.MapPost("/api/chat", (
+            HttpContext httpContext,
             ChatRequest req,
             OpenAiAgentService agentService,
             CancellationToken ct) =>
-        {
-            try
-            {
-                var resp = await agentService.RunChatAsync(req, ct);
-                return Results.Ok(resp);
-            }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or HttpRequestException)
-            {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        });
+            Studio.Core.Endpoints.StudioCoreChatEndpoints.HandleChatAsync(httpContext, req, agentService, ct));
 
         return app;
     }

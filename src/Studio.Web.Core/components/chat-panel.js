@@ -24,6 +24,7 @@ export class ChatPanelController {
 
     this.messages = [];
     this.pendingTickets = [];
+    this.quickTriggerSkills = [];
     this.activeSkillName = null;
     this.isBusy = false;
     this._docLabel = '';
@@ -81,6 +82,7 @@ export class ChatPanelController {
 
     this._messagesEl = el('div', { className: 'oas-chat-messages' });
     this._quickPromptsEl = el('div', { className: 'oas-quick-prompts' });
+    this._quickSkillsBar = el('div', { className: 'oas-quick-skills-bar', hidden: true });
 
     this._slashPopup = el('div', {
       className: 'oas-slash-popup',
@@ -113,6 +115,7 @@ export class ChatPanelController {
 
     const composerWrap = el('div', { className: 'oas-chat-composer-wrap' },
       this._slashPopup,
+      this._quickSkillsBar,
       this._quickPromptsEl,
       el('div', { className: 'oas-chat-composer' }, this._inputEl, this._btnSend),
       el('div', { className: 'oas-composer-hint', 'data-i18n': 'chat.hint', text: t('chat.hint') })
@@ -288,6 +291,49 @@ export class ChatPanelController {
     this._approvalSection.hidden = false;
   }
 
+  setQuickTriggerSkills(skills) {
+    this.quickTriggerSkills = (Array.isArray(skills) ? skills : [])
+      .filter((s) => s && s.enabled !== false && s.quickTrigger === true)
+      .map((s) => ({
+        name: s?.metadata?.name || s?.name || '',
+        description: s?.metadata?.description || s?.description || ''
+      }))
+      .filter((s) => Boolean(s.name));
+    this._renderQuickSkillsBar();
+  }
+
+  _renderQuickSkillsBar() {
+    clear(this._quickSkillsBar);
+    if (this.quickTriggerSkills.length === 0) {
+      this._quickSkillsBar.hidden = true;
+      return;
+    }
+
+    this._quickSkillsBar.appendChild(el('span', {
+      className: 'oas-quick-skills-label',
+      text: `${t('chat.quickSkillsTitle')}:`
+    }));
+
+    for (const skill of this.quickTriggerSkills) {
+      this._quickSkillsBar.appendChild(el('button', {
+        type: 'button',
+        className: 'oas-quick-skill-chip',
+        title: skill.description || `/${skill.name}`,
+        text: `⚡ /${skill.name}`,
+        on: {
+          click: () => {
+            if (this.isBusy) return;
+            this.activeSkillName = skill.name;
+            this._inputEl.value = `/${skill.name} `;
+            this._inputEl.focus();
+          }
+        }
+      }));
+    }
+
+    this._quickSkillsBar.hidden = false;
+  }
+
   _renderQuickPrompts() {
     clear(this._quickPromptsEl);
     if (this.messages.length > 0) return;
@@ -331,28 +377,55 @@ export class ChatPanelController {
     for (const msg of this.messages) {
       const row = el('div', { className: `oas-chat-msg ${msg.role === 'user' ? 'is-user' : 'is-assistant'}` });
 
+      if (msg.role === 'assistant' && msg.isStreaming && msg.thinkingText) {
+        row.appendChild(el('div', {
+          className: 'oas-stream-status',
+          role: 'status',
+          'aria-live': 'polite'
+        },
+          el('span', { className: 'oas-stream-dot', 'aria-hidden': 'true' }),
+          el('span', { text: msg.thinkingText })
+        ));
+      }
+
       if (msg.role === 'assistant' && Array.isArray(msg.steps) && msg.steps.length > 0) {
         const stepsWrap = el('div', { className: 'oas-chat-steps' });
         for (const s of msg.steps) {
-          const statusCls = s.status === 'error' ? 'is-error' : s.status === 'pending_approval' ? 'is-pending' : '';
-          const glyph = s.status === 'error' ? '!' : s.status === 'pending_approval' ? '⏳' : '✓';
+          const statusCls = s.status === 'error'
+            ? 'is-error'
+            : s.status === 'pending_approval'
+              ? 'is-pending'
+              : s.status === 'running'
+                ? 'is-running'
+                : '';
+          const glyph = s.status === 'error'
+            ? '!'
+            : s.status === 'pending_approval'
+              ? '⏳'
+              : s.status === 'running'
+                ? '◌'
+                : '✓';
           stepsWrap.appendChild(el('span', {
             className: `oas-step-chip ${statusCls}`.trim(),
-            text: `${glyph} ${s.friendlyLabel || t('chat.stepDone')}`
+            title: s.argsSummary || s.summary || '',
+            text: `${glyph} ${s.friendlyLabel || (s.status === 'running' ? t('chat.stepRunning') : t('chat.stepDone'))}`
           }));
         }
         row.appendChild(stepsWrap);
       }
 
-      const bubble = el('div', { className: `oas-chat-bubble${msg.isError ? ' is-error' : ''}` });
+      const bubble = el('div', {
+        className: `oas-chat-bubble${msg.isError ? ' is-error' : ''}${msg.isStreaming ? ' is-streaming' : ''}`
+      });
       if (msg.role === 'assistant' && !msg.isError) {
-        bubble.innerHTML = renderSafeMarkdown(msg.content);
+        const displayContent = msg.content || (msg.isStreaming ? t('chat.streamingThinking') : '');
+        bubble.innerHTML = renderSafeMarkdown(displayContent);
       } else {
         bubble.textContent = msg.content || '';
       }
       row.appendChild(bubble);
 
-      if (msg.role === 'assistant' && Array.isArray(msg.steps) && msg.steps.length > 0) {
+      if (msg.role === 'assistant' && !msg.isStreaming && Array.isArray(msg.steps) && msg.steps.length > 0) {
         row.appendChild(el('button', {
           type: 'button',
           className: 'oas-btn oas-btn-soft oas-btn-sm',
@@ -399,6 +472,7 @@ export class ChatPanelController {
     this.updateModelBadge();
     this.setDocumentContext(this._docLabel);
     this.setApprovals(this.pendingTickets);
+    this._renderQuickSkillsBar();
     this.renderMessages();
   }
 }

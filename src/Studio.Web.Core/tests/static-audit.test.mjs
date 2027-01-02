@@ -23,7 +23,8 @@ import {
   createModalityAdapter,
   validateModalityAdapter,
   assignVersionLanes,
-  describeSemanticDiffOp
+  describeSemanticDiffOp,
+  StudioApiClient
 } from '../index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -211,4 +212,105 @@ test('VersionGraph: assignVersionLanes and bilingual describeSemanticDiffOp', ()
   setLocale('zh-CN');
   const cellDescZh = describeSemanticDiffOp({ op: 'replace', path: '/sheets/s1/cellData/1/3/f', value: '=SUM(B2:C2)' });
   assert.equal(cellDescZh.target, '单元格 D2（公式）');
+});
+
+test('StudioApiClient.sendChatStream: parses chunked SSE events and falls back cleanly to JSON', async () => {
+  const encoder = new TextEncoder();
+  const sseChunks = [
+    'event: thinking\ndata: {"type":"thinking","round":1,"message":"Planning..."}\n\n',
+    'event: tool_start\ndata: {"type":"tool_start","callId":"c1","toolName":"excel_apply_edits","friendlyLabel":"Update cells","argsSummary":"range=A1:B2","phase":"executing","targetAnchor":"A1:B2"}\n\n',
+    'event: canvas_motion\ndata: {"type":"canvas_motion","toolName":"excel_apply_edits","friendlyLabel":"Update cells","phase":"executing","status":"running","targetAnchor":"A1:B2"}\n\n',
+    'event: tool_complete\ndata: {"type":"tool_complete","callId":"c1","toolName":"excel_apply_edits","friendlyLabel":"Update cells","status":"done","targetAnchor":"A1:B2"}\n\n',
+    'event: text_delta\ndata: {"type":"text_delta","delta":"Done "}\n',
+    '\nevent: text_delta\ndata: {"type":"text_delta","delta":"updating!"}\n\n',
+    'event: done\ndata: {"type":"done","reply":"Done updating!","steps":[{"toolName":"excel_apply_edits","friendlyLabel":"Update cells","status":"done"}]}\n\n'
+  ];
+
+  const sseClient = new StudioApiClient({
+    fetchImpl: async (url, init) => {
+      assert.equal(url, '/api/chat');
+      assert.equal(init.headers.Accept, 'text/event-stream, application/json');
+      const bodyObj = JSON.parse(init.body);
+      assert.equal(bodyObj.stream, true);
+      const stream = new ReadableStream({
+        start(controller) {
+          for (const chunk of sseChunks) {
+            controller.enqueue(encoder.encode(chunk));
+          }
+          controller.close();
+        }
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' }
+      });
+    }
+  });
+
+  const seen = [];
+  const sseResp = await sseClient.sendChatStream(
+    { workspaceId: 'ws', branchId: 'main', documentId: 'doc', messages: [{ role: 'user', content: 'hi' }] },
+    {
+      onThinking: (e) => seen.push(`thinking:${e.round}`),
+      onToolStart: (e) => seen.push(`tool_start:${e.toolName}`),
+      onCanvasMotion: (e) => seen.push(`canvas_motion:${e.targetAnchor}`),
+      onToolComplete: (e) => seen.push(`tool_complete:${e.status}`),
+      onTextDelta: (e) => seen.push(`delta:${e.delta}`),
+      onDone: (r) => seen.push(`done:${r.reply}`)
+    }
+  );
+
+  assert.equal(sseResp.reply, 'Done updating!');
+  assert.equal(sseResp.steps.length, 1);
+  assert.deepEqual(seen, [
+    'thinking:1',
+    'tool_start:excel_apply_edits',
+    'canvas_motion:A1:B2',
+    'tool_complete:done',
+    'delta:Done ',
+    'delta:updating!',
+    'done:Done updating!'
+  ]);
+
+  // Non-streaming JSON fallback compatibility
+  const jsonClient = new StudioApiClient({
+    fetchImpl: async () => new Response(JSON.stringify({ reply: 'JSON fallback', steps: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' }
+    })
+  });
+  let doneCalled = false;
+  const fallbackResp = await jsonClient.sendChatStream(
+    { workspaceId: 'ws', branchId: 'main', documentId: 'doc', messages: [] },
+    { onDone: () => { doneCalled = true; } }
+  );
+  assert.equal(doneCalled, true);
+  assert.equal(fallbackResp.reply, 'JSON fallback');
+});
+
+test('StudioApiClient Skills CRUD & Config methods issue expected HTTP requests', async () => {
+  const calls = [];
+  const client = new StudioApiClient({
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  });
+
+  await client.createSkill({ name: 'my-flow', body: '# Flow', quickTrigger: true, mcpExposed: true });
+  await client.updateSkill('my-flow', { description: 'Updated', body: '# Flow v2' });
+  await client.updateSkillConfig('my-flow', { quickTrigger: false, mcpExposed: false });
+  await client.deleteSkill('my-flow');
+
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), [
+    'POST /api/skills',
+    'PUT /api/skills/my-flow',
+    'POST /api/skills/my-flow/config',
+    'DELETE /api/skills/my-flow'
+  ]);
+  assert.equal(calls[2].body.quickTrigger, false);
+  assert.equal(calls[2].body.mcpExposed, false);
 });

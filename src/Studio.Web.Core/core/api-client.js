@@ -91,6 +91,171 @@ export class StudioApiClient {
     });
   }
 
+  /**
+   * Streams /api/chat over SSE (text/event-stream) with seamless fallback to non-streaming JSON.
+   * @param {object} payload
+   * @param {object} [handlers]
+   * @param {object} [options]
+   * @param {AbortSignal} [options.signal]
+   */
+  async sendChatStream(payload, handlers = {}, options = {}) {
+    if (!this._fetch) {
+      throw new Error('Fetch implementation is unavailable.');
+    }
+
+    const res = await this._fetch(this.url('/api/chat'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json'
+      },
+      body: JSON.stringify({ ...payload, stream: true }),
+      signal: options.signal
+    });
+
+    if (!res.ok) {
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+      const err = new Error(data?.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.payload = data;
+      throw err;
+    }
+
+    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    if (!contentType.includes('text/event-stream') || !res.body || typeof res.body.getReader !== 'function') {
+      const data = await res.json();
+      handlers.onDone?.(data);
+      return data;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let assembledReply = '';
+    const collectedSteps = [];
+    let finalResponse = null;
+
+    const dispatchEvent = (eventName, rawData) => {
+      if (!rawData) return;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawData);
+      } catch {
+        return;
+      }
+      const evt = {
+        ...parsed,
+        type: parsed.type || eventName || 'message'
+      };
+
+      handlers.onEvent?.(evt);
+
+      switch (evt.type) {
+        case 'thinking':
+          handlers.onThinking?.(evt);
+          break;
+        case 'text_delta':
+          if (typeof evt.delta === 'string') {
+            assembledReply += evt.delta;
+          }
+          handlers.onTextDelta?.(evt);
+          break;
+        case 'tool_start':
+          handlers.onToolStart?.(evt);
+          break;
+        case 'tool_complete':
+          collectedSteps.push({
+            toolName: evt.toolName,
+            friendlyLabel: evt.friendlyLabel,
+            status: evt.status,
+            summary: evt.summary ?? null,
+            targetAnchor: evt.targetAnchor ?? null,
+            phase: evt.phase ?? null,
+            commitId: evt.commitId ?? null,
+            sheetName: evt.sheetName ?? null,
+            snapshotJson: evt.snapshotJson ?? null
+          });
+          handlers.onToolComplete?.(evt);
+          break;
+        case 'canvas_motion':
+          handlers.onCanvasMotion?.(evt);
+          break;
+        case 'approval_required':
+          handlers.onApprovalRequired?.(evt);
+          break;
+        case 'done':
+          finalResponse = {
+            reply: evt.reply ?? assembledReply,
+            steps: Array.isArray(evt.steps) ? evt.steps : collectedSteps,
+            pendingApproval: evt.pendingApproval ?? null,
+            beforeCommitId: evt.beforeCommitId ?? null,
+            finalCommitId: evt.finalCommitId ?? null
+          };
+          handlers.onDone?.(finalResponse);
+          break;
+        case 'error': {
+          handlers.onError?.(evt);
+          const err = new Error(evt.message || t('chat.requestFailed'));
+          err.streamEvent = evt;
+          throw err;
+        }
+        default:
+          break;
+      }
+    };
+
+    const flushBuffer = (finalFlush = false) => {
+      const normalized = buffer.replace(/\r\n/g, '\n');
+      const frames = normalized.split('\n\n');
+      buffer = finalFlush ? '' : (frames.pop() ?? '');
+
+      for (const frame of frames) {
+        if (!frame.trim()) continue;
+        let eventName = '';
+        const dataLines = [];
+        for (const line of frame.split('\n')) {
+          if (line.startsWith(':')) continue;
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        }
+        if (dataLines.length > 0) {
+          dispatchEvent(eventName, dataLines.join('\n'));
+        }
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        flushBuffer(false);
+      }
+      buffer += decoder.decode();
+      flushBuffer(true);
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch { /* ignore */ }
+    }
+
+    return finalResponse ?? {
+      reply: assembledReply,
+      steps: collectedSteps,
+      pendingApproval: null,
+      beforeCommitId: null,
+      finalCommitId: null
+    };
+  }
+
   // ── Approvals ──
   listApprovals(workspaceId, status = 'pending') {
     const qs = new URLSearchParams({ workspaceId, status });
@@ -145,10 +310,12 @@ export class StudioApiClient {
     });
   }
 
-  // ── Agent Skills (v2.1.0 13+ SKILL.md) ──
-  listSkills({ appKind = '', includeDisabled = true } = {}) {
+  // ── Agent Skills (v2.1.0+ SKILL.md + Local CRUD / Quick Trigger / MCP Exposure) ──
+  listSkills({ appKind = '', includeDisabled = true, mcpOnly = false, quickTriggerOnly = false } = {}) {
     const qs = new URLSearchParams({ includeDisabled: String(includeDisabled) });
     if (appKind) qs.set('appKind', appKind);
+    if (mcpOnly) qs.set('mcpOnly', 'true');
+    if (quickTriggerOnly) qs.set('quickTriggerOnly', 'true');
     return this._json(`/api/skills?${qs}`);
   }
 
@@ -159,11 +326,41 @@ export class StudioApiClient {
     return this._json(`/api/skills/${encodeURIComponent(name)}${suffix}`);
   }
 
+  createSkill(payload) {
+    return this._json('/api/skills', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  }
+
+  updateSkill(name, payload) {
+    return this._json(`/api/skills/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  }
+
+  deleteSkill(name) {
+    return this._json(`/api/skills/${encodeURIComponent(name)}`, {
+      method: 'DELETE'
+    });
+  }
+
   toggleSkill(name, enabled) {
     return this._json(`/api/skills/${encodeURIComponent(name)}/toggle`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: Boolean(enabled) })
+    });
+  }
+
+  updateSkillConfig(name, config) {
+    return this._json(`/api/skills/${encodeURIComponent(name)}/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config)
     });
   }
 

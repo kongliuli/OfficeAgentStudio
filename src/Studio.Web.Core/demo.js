@@ -39,19 +39,19 @@ registerMessages({
 
 // 13 built-in v2.1.0 Skills mock dataset
 const MOCK_SKILLS = [
-  { name: 'word-contract-review', source: 'builtin', enabled: true, metadata: { name: 'word-contract-review', description: 'Review contracts with native Track Changes and risk comments', apps: ['word'], maxRounds: 8 }, references: ['references/clause-checklist.md'] },
-  { name: 'word-executive-polish', source: 'builtin', enabled: true, metadata: { name: 'word-executive-polish', description: 'Polish executive reports while preserving OOXML formatting', apps: ['word'], maxRounds: 6 }, references: [] },
-  { name: 'word-markdown-sync', source: 'builtin', enabled: true, metadata: { name: 'word-markdown-sync', description: 'Export and reconcile structured Markdown with .docx headings', apps: ['word'], maxRounds: 5 }, references: [] },
-  { name: 'excel-financial-model', source: 'builtin', enabled: true, metadata: { name: 'excel-financial-model', description: 'Build 3-statement financial models with formula audit', apps: ['excel'], maxRounds: 10 }, references: ['references/formula-rules.md'] },
-  { name: 'excel-formula-repair', source: 'builtin', enabled: true, metadata: { name: 'excel-formula-repair', description: 'Detect #REF!/#DIV/0! errors and trace dependency graphs', apps: ['excel'], maxRounds: 8 }, references: [] },
-  { name: 'excel-kpi-dashboard', source: 'builtin', enabled: true, metadata: { name: 'excel-kpi-dashboard', description: 'Generate KPI summary tables and variance formulas', apps: ['excel'], maxRounds: 8 }, references: [] },
-  { name: 'pdf-risk-extractor', source: 'builtin', enabled: true, metadata: { name: 'pdf-risk-extractor', description: 'Extract financial disclosures and highlight risk passages', apps: ['pdf'], maxRounds: 6 }, references: [] },
-  { name: 'pdf-hidden-text-guard', source: 'builtin', enabled: true, metadata: { name: 'pdf-hidden-text-guard', description: 'Audit PDFs for prompt-injection hidden text overlays', apps: ['pdf'], maxRounds: 4 }, references: [] },
-  { name: 'pdf-outline-digest', source: 'builtin', enabled: true, metadata: { name: 'pdf-outline-digest', description: 'Synthesize multi-page PDF outlines with page citations', apps: ['pdf'], maxRounds: 6 }, references: [] },
-  { name: 'ppt-layout-audit', source: 'builtin', enabled: true, metadata: { name: 'ppt-layout-audit', description: 'Check slides for text overflow and overlapping shapes', apps: ['ppt'], maxRounds: 6 }, references: ['references/grid-spec.md'] },
-  { name: 'ppt-speaker-notes', source: 'builtin', enabled: true, metadata: { name: 'ppt-speaker-notes', description: 'Draft concise speaker notes aligned with slide visuals', apps: ['ppt'], maxRounds: 5 }, references: [] },
-  { name: 'ppt-slide-clone-flow', source: 'builtin', enabled: true, metadata: { name: 'ppt-slide-clone-flow', description: 'Clone template slides and populate structured KPI cards', apps: ['ppt'], maxRounds: 8 }, references: [] },
-  { name: 'studio-layerfs-release', source: 'workspace', enabled: true, metadata: { name: 'studio-layerfs-release', description: 'Checkpoint LayerFS base layers and summarize diffs across branches', apps: ['excel', 'word', 'pdf', 'ppt'], maxRounds: 4 }, references: [] }
+  { name: 'word-contract-review', source: 'builtin', enabled: true, quickTrigger: true, mcpExposed: true, editable: false, metadata: { name: 'word-contract-review', description: 'Review contracts with native Track Changes and risk comments', apps: ['word'], maxRounds: 8 }, references: ['references/clause-checklist.md'] },
+  { name: 'word-executive-polish', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'word-executive-polish', description: 'Polish executive reports while preserving OOXML formatting', apps: ['word'], maxRounds: 6 }, references: [] },
+  { name: 'word-markdown-sync', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'word-markdown-sync', description: 'Export and reconcile structured Markdown with .docx headings', apps: ['word'], maxRounds: 5 }, references: [] },
+  { name: 'excel-financial-model', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'excel-financial-model', description: 'Build 3-statement financial models with formula audit', apps: ['excel'], maxRounds: 10 }, references: ['references/formula-rules.md'] },
+  { name: 'excel-formula-repair', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'excel-formula-repair', description: 'Detect #REF!/#DIV/0! errors and trace dependency graphs', apps: ['excel'], maxRounds: 8 }, references: [] },
+  { name: 'excel-kpi-dashboard', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'excel-kpi-dashboard', description: 'Generate KPI summary tables and variance formulas', apps: ['excel'], maxRounds: 8 }, references: [] },
+  { name: 'pdf-risk-extractor', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'pdf-risk-extractor', description: 'Extract financial disclosures and highlight risk passages', apps: ['pdf'], maxRounds: 6 }, references: [] },
+  { name: 'pdf-hidden-text-guard', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'pdf-hidden-text-guard', description: 'Audit PDFs for prompt-injection hidden text overlays', apps: ['pdf'], maxRounds: 4 }, references: [] },
+  { name: 'pdf-outline-digest', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'pdf-outline-digest', description: 'Synthesize multi-page PDF outlines with page citations', apps: ['pdf'], maxRounds: 6 }, references: [] },
+  { name: 'ppt-layout-audit', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'ppt-layout-audit', description: 'Check slides for text overflow and overlapping shapes', apps: ['ppt'], maxRounds: 6 }, references: ['references/grid-spec.md'] },
+  { name: 'ppt-speaker-notes', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'ppt-speaker-notes', description: 'Draft concise speaker notes aligned with slide visuals', apps: ['ppt'], maxRounds: 5 }, references: [] },
+  { name: 'ppt-slide-clone-flow', source: 'builtin', enabled: true, quickTrigger: false, mcpExposed: true, editable: false, metadata: { name: 'ppt-slide-clone-flow', description: 'Clone template slides and populate structured KPI cards', apps: ['ppt'], maxRounds: 8 }, references: [] },
+  { name: 'studio-layerfs-release', source: 'workspace', enabled: true, quickTrigger: true, mcpExposed: true, editable: true, metadata: { name: 'studio-layerfs-release', description: 'Checkpoint LayerFS base layers and summarize diffs across branches', apps: ['excel', 'word', 'pdf', 'ppt'], maxRounds: 4 }, references: [] }
 ];
 
 function createMockApiClient() {
@@ -119,18 +119,76 @@ function createMockApiClient() {
     },
     async loadSkill(name, referencePath = '') {
       const found = skills.find((s) => s.name === name);
+      const body = found?.body || `# ${name}\n\n${found?.metadata?.description || ''}\n\n1. Inspect active document context.\n2. Apply structured edits with live cursor presence.\n3. Record LayerFS delta commit.`;
       return {
         name,
         source: found?.source || 'builtin',
         metadata: found?.metadata || {},
+        body,
+        editable: Boolean(found?.editable),
+        enabled: found?.enabled !== false,
+        quickTrigger: Boolean(found?.quickTrigger),
+        mcpExposed: found?.mcpExposed !== false,
         truncated: false,
         content: referencePath
           ? `# ${referencePath}\n\nReference checklist for ${name}.\n- Verify strict CSP\n- Verify LayerFS snapshot`
-          : `---\nname: ${name}\napps: [${(found?.metadata?.apps || []).join(', ')}]\nmaxRounds: ${found?.metadata?.maxRounds || 8}\n---\n\n# ${name}\n\n${found?.metadata?.description || ''}\n\n1. Inspect active document context.\n2. Apply structured edits with live cursor presence.\n3. Record LayerFS delta commit.`
+          : `---\nname: ${name}\napps: [${(found?.metadata?.apps || []).join(', ')}]\nmax_rounds: ${found?.metadata?.maxRounds || 8}\n---\n\n${body}`
       };
+    },
+    async createSkill(payload) {
+      const entry = {
+        name: payload.name,
+        source: 'workspace',
+        enabled: payload.enabled !== false,
+        quickTrigger: Boolean(payload.quickTrigger),
+        mcpExposed: payload.mcpExposed !== false,
+        editable: true,
+        body: payload.body || '',
+        metadata: {
+          name: payload.name,
+          description: payload.description || '',
+          apps: Array.isArray(payload.apps) ? payload.apps : ['word'],
+          triggers: Array.isArray(payload.triggers) ? payload.triggers : [],
+          recommendedTools: Array.isArray(payload.recommendedTools) ? payload.recommendedTools : [],
+          maxRounds: payload.maxRounds || 8
+        },
+        references: []
+      };
+      skills = [entry, ...skills.filter((s) => s.name !== payload.name)];
+      return entry;
+    },
+    async updateSkill(name, payload) {
+      skills = skills.map((s) => (s.name === name ? {
+        ...s,
+        body: payload.body ?? s.body,
+        quickTrigger: payload.quickTrigger ?? s.quickTrigger,
+        mcpExposed: payload.mcpExposed ?? s.mcpExposed,
+        metadata: {
+          ...s.metadata,
+          description: payload.description ?? s.metadata.description,
+          apps: payload.apps ?? s.metadata.apps,
+          triggers: payload.triggers ?? s.metadata.triggers,
+          recommendedTools: payload.recommendedTools ?? s.metadata.recommendedTools,
+          maxRounds: payload.maxRounds ?? s.metadata.maxRounds
+        }
+      } : s));
+      return skills.find((s) => s.name === name);
+    },
+    async deleteSkill(name) {
+      skills = skills.filter((s) => s.name !== name);
+      return { deleted: true, name };
     },
     async toggleSkill(name, enabled) {
       skills = skills.map((s) => (s.name === name ? { ...s, enabled: Boolean(enabled) } : s));
+      return skills.find((s) => s.name === name);
+    },
+    async updateSkillConfig(name, config) {
+      skills = skills.map((s) => (s.name === name ? {
+        ...s,
+        ...(typeof config.enabled === 'boolean' ? { enabled: config.enabled } : {}),
+        ...(typeof config.quickTrigger === 'boolean' ? { quickTrigger: config.quickTrigger } : {}),
+        ...(typeof config.mcpExposed === 'boolean' ? { mcpExposed: config.mcpExposed } : {})
+      } : s));
       return skills.find((s) => s.name === name);
     },
     async importSkill({ name, markdownContent }) {
@@ -138,6 +196,10 @@ function createMockApiClient() {
         name,
         source: 'workspace',
         enabled: true,
+        quickTrigger: false,
+        mcpExposed: true,
+        editable: true,
+        body: markdownContent,
         metadata: { name, description: markdownContent.slice(0, 72), apps: ['word'], maxRounds: 6 },
         references: []
       };
@@ -166,6 +228,78 @@ function createMockApiClient() {
           { friendlyLabel: t('replay.demo.step3'), phase: 'executing', targetAnchor: 'sec-3', status: 'done' }
         ]
       };
+    },
+    async sendChatStream({ messages }, handlers = {}) {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const last = messages[messages.length - 1]?.content || '';
+      handlers.onThinking?.({ type: 'thinking', round: 1, message: t('chat.streamingThinking') });
+      await wait(60);
+      handlers.onToolStart?.({
+        type: 'tool_start',
+        callId: 'call-1',
+        toolName: 'word_inspect_outline',
+        friendlyLabel: t('replay.demo.step1'),
+        argsSummary: 'document_id=report-q4-01',
+        targetAnchor: 'sec-1',
+        phase: 'reading'
+      });
+      handlers.onCanvasMotion?.({
+        type: 'canvas_motion',
+        toolName: 'word_inspect_outline',
+        friendlyLabel: t('replay.demo.step1'),
+        phase: 'reading',
+        status: 'running',
+        targetAnchor: 'sec-1'
+      });
+      await wait(80);
+      const step1 = {
+        callId: 'call-1',
+        toolName: 'word_inspect_outline',
+        friendlyLabel: t('replay.demo.step1'),
+        status: 'done',
+        phase: 'reading',
+        targetAnchor: 'sec-1'
+      };
+      handlers.onToolComplete?.({ type: 'tool_complete', ...step1 });
+      handlers.onToolStart?.({
+        type: 'tool_start',
+        callId: 'call-2',
+        toolName: 'word_propose_edit',
+        friendlyLabel: t('replay.demo.step3'),
+        argsSummary: 'block_id=sec-3',
+        targetAnchor: 'sec-3',
+        phase: 'executing'
+      });
+      handlers.onCanvasMotion?.({
+        type: 'canvas_motion',
+        toolName: 'word_propose_edit',
+        friendlyLabel: t('replay.demo.step3'),
+        phase: 'executing',
+        status: 'running',
+        targetAnchor: 'sec-3'
+      });
+      await wait(80);
+      const step2 = {
+        callId: 'call-2',
+        toolName: 'word_propose_edit',
+        friendlyLabel: t('replay.demo.step3'),
+        status: 'done',
+        phase: 'executing',
+        targetAnchor: 'sec-3'
+      };
+      handlers.onToolComplete?.({ type: 'tool_complete', ...step2 });
+      const chunks = [
+        '**SSE Live Reply**\n\n',
+        `Processed request: \`${last}\`\n\n`,
+        '- Synced live canvas motion\n- Saved LayerFS delta commit'
+      ];
+      for (const delta of chunks) {
+        handlers.onTextDelta?.({ type: 'text_delta', delta });
+        await wait(40);
+      }
+      const resp = { reply: chunks.join(''), steps: [step1, step2] };
+      handlers.onDone?.(resp);
+      return resp;
     }
   };
 }
