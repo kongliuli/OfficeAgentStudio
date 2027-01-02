@@ -1,0 +1,31 @@
+# Version control & local IDE metadata
+.git/
+.gitignore
+.github/
+.idea/
+.vscode/
+.vs/
+.codex-loop/
+
+# Build & publish outputs
+**/bin/
+**/obj/
+publish/
+publish-stage/
+dist/
+TestResults/
+*.log
+
+# Runtime data & secrets
+.officegit/
+.officegit-*/
+src/Studio.Host/.officegit/
+.env
+deploy/docker/.env
+
+# Frontend temp & docs media
+.vendor-tmp/
+.pdf-vendor-tmp/
+node_modules/
+docs/media/
+docs/screenshots/
