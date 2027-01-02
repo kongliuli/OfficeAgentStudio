@@ -37,7 +37,16 @@ export const PRODUCTS = Object.freeze([
       'skill_load'
     ],
     forbiddenTools: ['word_propose_edit', 'pdf_read_pages', 'ppt_create_slide'],
-    staticAssets: ['/app.js', '/i18n.js', '/styles/studio.css', '/univer-bridge.js']
+    staticAssets: [
+      '/excel-app.js',
+      '/workbench-shared.js',
+      '/i18n.js',
+      '/univer-bridge.js',
+      '/styles/workbench-base.css',
+      '/styles/excel-workbench.css',
+      '/vendor/univer-sheets-core.css',
+      '/vendor/univer-sheets-bundle.mjs'
+    ]
   }),
   Object.freeze({
     name: 'WordAgent',
@@ -58,7 +67,15 @@ export const PRODUCTS = Object.freeze([
       'skill_load'
     ],
     forbiddenTools: ['excel_apply_edits', 'pdf_read_pages', 'ppt_create_slide'],
-    staticAssets: ['/app.js', '/i18n.js', '/styles/studio.css', '/styles/word-deep.css', '/adapters/word-viewer.js']
+    staticAssets: [
+      '/word-app.js',
+      '/workbench-shared.js',
+      '/i18n.js',
+      '/adapters/word-viewer.js',
+      '/styles/workbench-base.css',
+      '/styles/word-deep.css',
+      '/styles/word-workbench.css'
+    ]
   }),
   Object.freeze({
     name: 'PdfAgent',
@@ -79,11 +96,14 @@ export const PRODUCTS = Object.freeze([
     ],
     forbiddenTools: ['excel_apply_edits', 'word_propose_edit', 'ppt_create_slide'],
     staticAssets: [
-      '/app.js',
+      '/pdf-app.js',
+      '/workbench-shell.js',
       '/i18n.js',
-      '/styles/studio.css',
-      '/styles/pdf-deep.css',
       '/adapters/pdf-viewer.js',
+      '/styles/studio.css',
+      '/styles/skills.css',
+      '/styles/pdf-deep.css',
+      '/styles/workbench-shared.css',
       '/vendor/embedpdf/pdfium.wasm'
     ]
   }),
@@ -105,7 +125,16 @@ export const PRODUCTS = Object.freeze([
       'skill_load'
     ],
     forbiddenTools: ['excel_apply_edits', 'word_propose_edit', 'pdf_read_pages'],
-    staticAssets: ['/app.js', '/i18n.js', '/styles/studio.css', '/styles/ppt-deep.css', '/adapters/ppt-viewer.js']
+    staticAssets: [
+      '/ppt-app.js',
+      '/workbench-shell.js',
+      '/i18n.js',
+      '/adapters/ppt-viewer.js',
+      '/styles/studio.css',
+      '/styles/skills.css',
+      '/styles/ppt-deep.css',
+      '/styles/workbench-shared.css'
+    ]
   })
 ]);
 

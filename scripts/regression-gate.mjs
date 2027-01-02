@@ -10,7 +10,7 @@ import {
 } from './products.config.mjs';
 
 const { flags } = parseCliArgs(process.argv.slice(2));
-const skipPublish = Boolean(flags['skip-publish']);
+const skipPublish = Boolean(flags['skip-publish']) && !Boolean(flags['with-publish']);
 const cleanPublish = Boolean(flags.clean);
 
 function runStep(title, command, args) {
@@ -25,7 +25,7 @@ function runStep(title, command, args) {
 }
 
 function checkDocsSyncAndHygiene() {
-  console.log('\n=== [1/5] Docs-Sync, Version Alignment & Hardcoded-Path Hygiene ===');
+  console.log('\n=== [1/6] Docs-Sync, Version Alignment & Hardcoded-Path Hygiene ===');
   const errors = [];
 
   // 1. Verify StudioTelemetry.ServiceVersion matches STUDIO_METADATA.version
@@ -130,16 +130,17 @@ function checkDocsSyncAndHygiene() {
 
 try {
   checkDocsSyncAndHygiene();
-  runStep('[2/5] xUnit Test Suite (dotnet test)', getDotnetExe(), ['test', 'OfficeAgentStudio.sln', '--nologo']);
-  runStep('[3/5] Excel Bridge Node Unit Tests', process.execPath, ['scripts/test-excel-bridge-unit.mjs']);
-  runStep('[4/5] Stdio MCP Proxy Verification', process.execPath, ['scripts/test-stdio.mjs']);
+  runStep('[2/6] xUnit Test Suite (dotnet test)', getDotnetExe(), ['test', 'OfficeAgentStudio.sln', '--nologo']);
+  runStep('[3/6] Studio.Web.Core Static CSP/i18n Audit', process.execPath, ['--test', 'src/Studio.Web.Core/tests/static-audit.test.mjs']);
+  runStep('[4/6] Excel Bridge Node Unit Tests', process.execPath, ['scripts/test-excel-bridge-unit.mjs']);
+  runStep('[5/6] Stdio MCP Proxy Verification', process.execPath, ['scripts/test-stdio.mjs']);
 
   if (!skipPublish) {
-    runStep('[5a/5] Cross-Platform Publish', process.execPath, ['scripts/publish-products.mjs']);
-    runStep('[5b/5] 4-Product Published Smoke Verification', process.execPath, ['scripts/smoke-product.mjs', '--product', 'all']);
-    runStep('[5c/5] Legacy Published Smoke Compatibility', process.execPath, ['scripts/smoke-published.mjs']);
+    runStep('[6a/6] Cross-Platform Publish', process.execPath, ['scripts/publish-products.mjs']);
+    runStep('[6b/6] 4-Product Published Smoke Verification', process.execPath, ['scripts/smoke-product.mjs', '--product', 'all']);
+    runStep('[6c/6] Legacy Published Smoke Compatibility', process.execPath, ['scripts/smoke-published.mjs']);
   } else {
-    runStep('[5/5] 4-Product Build Smoke Verification (--skip-publish)', process.execPath, ['scripts/smoke-product.mjs', '--product', 'all', '--from-build']);
+    runStep('[6/6] 4-Product Build Smoke Verification (--skip-publish)', process.execPath, ['scripts/smoke-product.mjs', '--product', 'all', '--from-build']);
   }
 
   console.log('\nALL REGRESSION GATE CHECKS PASSED.');

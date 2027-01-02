@@ -81,7 +81,7 @@ public sealed class V05StressFixtureTests : IDisposable
         var part = wb.AddNewPart<WorksheetPart>();
         part.Worksheet = new Worksheet(new SheetData(new Row(new Cell { CellReference = "A1", DataType = CellValues.String, CellValue = new CellValue(value) })));
         var rel = wb.GetIdOfPart(part);
-        wb.Workbook.Sheets!.Append(new Sheet { Name = name, SheetId = id, Id = rel });
+        wb.Workbook!.Sheets!.Append(new Sheet { Name = name, SheetId = id, Id = rel });
     }
 
     private static void CreateWordFixture(string path)

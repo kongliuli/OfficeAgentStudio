@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self';" />
   <title data-i18n="app.excel.name">智办表格</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316A34A'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-size='13' font-family='sans-serif' font-weight='700' fill='%23fff'%3EXLS%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./vendor/univer-sheets-core.css" />
   <link rel="stylesheet" href="./styles/workbench-base.css?v=2.1.1" />
   <link rel="stylesheet" href="./styles/excel-workbench.css?v=2.1.1" />
@@ -119,7 +120,7 @@
           </button>
         </nav>
 
-        <div id="context-panels" class="flex-1" style="display:flex;flex-direction:column;min-height:0;overflow:hidden;">
+        <div id="context-panels" class="context-panels flex-1">
           <!-- Tab 1: AI Chat -->
           <section class="context-tab-panel active" data-tab-panel="chat">
             <div class="assistant-header">

@@ -282,6 +282,13 @@ html, body {
   overflow: hidden;
 }
 
+.context-panels {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .context-tabs {
   display: flex;
   align-items: center;

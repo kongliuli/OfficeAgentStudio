@@ -100,23 +100,35 @@ async function verifyMcpEndpoint(baseUrl, mcpPath, expectedCount, requiredTools 
 }
 
 async function verifyWebUiAndCsp(baseUrl, product) {
-  const route = product.standalone ? '/' : product.fallbackRoute;
-  const res = await fetch(`${baseUrl}${route}`);
-  const html = await res.text();
-  assert(res.ok, `${product.name} WebUI ${route} returned HTTP ${res.status}`);
+  const routes = product.standalone ? ['/', product.viewRoute] : [product.fallbackRoute];
+  for (const route of routes) {
+    const res = await fetch(`${baseUrl}${route}`);
+    const html = await res.text();
+    assert(res.ok, `${product.name} WebUI ${route} returned HTTP ${res.status}`);
 
-  // Security headers
-  assert(res.headers.get('x-frame-options') === 'DENY', `${product.name} missing X-Frame-Options: DENY`);
-  assert(res.headers.get('x-content-type-options') === 'nosniff', `${product.name} missing X-Content-Type-Options: nosniff`);
-  assert(res.headers.get('referrer-policy') === 'no-referrer', `${product.name} missing Referrer-Policy: no-referrer`);
+    // Security headers
+    assert(res.headers.get('x-frame-options') === 'DENY', `${product.name} ${route} missing X-Frame-Options: DENY`);
+    assert(res.headers.get('x-content-type-options') === 'nosniff', `${product.name} ${route} missing X-Content-Type-Options: nosniff`);
+    assert(res.headers.get('referrer-policy') === 'no-referrer', `${product.name} ${route} missing Referrer-Policy: no-referrer`);
 
-  // Strict CSP meta tag & zero inline event handlers
-  assert(
-    html.includes('Content-Security-Policy') && html.includes("script-src 'self'"),
-    `${product.name} HTML missing strict Content-Security-Policy meta tag`
-  );
-  const inlineHandlerMatch = /\son(?:click|error|load|change|submit|input)\s*=/i.exec(html);
-  assert(!inlineHandlerMatch, `${product.name} HTML contains forbidden inline event handler: ${inlineHandlerMatch?.[0]}`);
+    // Strict CSP meta tag & zero inline event handlers
+    assert(
+      html.includes('Content-Security-Policy') && html.includes("script-src 'self'"),
+      `${product.name} ${route} HTML missing strict Content-Security-Policy meta tag`
+    );
+    const inlineHandlerMatch = /\son(?:click|error|load|change|submit|input)\s*=/i.exec(html);
+    assert(!inlineHandlerMatch, `${product.name} ${route} HTML contains forbidden inline event handler: ${inlineHandlerMatch?.[0]}`);
+
+    if (product.standalone) {
+      const inlineStyleMatch = /\sstyle\s*=\s*["']/i.exec(html);
+      assert(!inlineStyleMatch, `${product.name} ${route} HTML contains forbidden inline style attribute: ${inlineStyleMatch?.[0]}`);
+      const expectedScript = `./${product.kind}-app.js`;
+      assert(
+        html.includes(expectedScript),
+        `${product.name} ${route} HTML did not load dedicated standalone entrypoint '${expectedScript}'`
+      );
+    }
+  }
 
   // Static assets
   for (const asset of product.staticAssets) {
