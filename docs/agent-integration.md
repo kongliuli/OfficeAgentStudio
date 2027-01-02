@@ -10,7 +10,7 @@
 | **WordAgent** | `5182` | `/mcp/word` | **17** | 4 共享 + 2 Skills + 11 Word（`WordDeepEngine`：`word_format_blocks`、`word_manage_table`、`word_manage_sections`、`word_insert_media`） |
 | **PdfAgent** | `5183` | `/mcp/pdf` | **16** | 4 共享 + 2 Skills + 10 PDF（PDFsharp 物理烘焙导出、页面管理/脱敏、AcroForm、XY-Cut 表格提取、视觉读页） |
 | **PptAgent** | `5184` | `/mcp/ppt` | **17** | 4 共享 + 2 Skills + 11 PPT（母版建页、形状/媒体管理、表格与原生 OOXML 图表） |
-| **Studio.Host**（当前 `main` 统一宿主） | `5180` | `/mcp` 与 `/mcp/{kind}` | **48** | 在四产品独立宿主合入前，提供全部 4 个隔离端点及全量兼容入口 `/mcp` |
+| **Studio.Host**（一体化兼容宿主） | `5180` | `/mcp` 与 `/mcp/{kind}` | **48** | 提供全部 4 个隔离端点及全量兼容入口 `/mcp` |
 
 > **端口说明**：下述示例使用 `<REPO_ROOT>` 表示本地仓库根目录（禁止写死个人盘符路径）。若运行当前 `main` 分支的 `Studio.Host`，将端口统一设为 `5180`；若运行已拆分的独立产品宿主，分别对应 `5181`（Excel）、`5182`（Word）、`5183`（PDF）、`5184`（PPT）。
 

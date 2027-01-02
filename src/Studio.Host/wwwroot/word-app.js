@@ -23,7 +23,7 @@ const DEFAULT_DOC_ID = 'report-q4-01';
 const ACCEPT_EXT = '.docx';
 
 const params = new URLSearchParams(location.search);
-const workspaceId = params.get('workspace') || 'studio-word';
+const workspaceId = params.get('workspace') || 'word-main';
 let currentDocId = params.get('doc') || DEFAULT_DOC_ID;
 let branchId = params.get('branch') || 'main';
 let pendingProposeBlockId = '';

@@ -30,7 +30,7 @@ const DEFAULT_DOC_ID = 'fin-model-01';
 const ACCEPT_EXT = '.xlsx,.xlsm';
 
 const params = new URLSearchParams(location.search);
-const workspaceId = params.get('workspace') || 'studio-excel';
+const workspaceId = params.get('workspace') || 'excel-main';
 let currentDocId = params.get('doc') || DEFAULT_DOC_ID;
 let branchId = params.get('branch') || 'main';
 
@@ -365,7 +365,9 @@ async function refreshDocumentCatalog() {
       docSelect.appendChild(opt);
     }
     updateAssistantContext();
+    return docs;
   } catch { /* ignore */ }
+  return [];
 }
 
 async function handleFileUpload(file) {
@@ -557,10 +559,14 @@ void cursorCtrl.loadInitial();
 cursorCtrl.render([], true);
 
 (async () => {
-  await refreshDocumentCatalog();
-  const loaded = await loadExcelWorkbookForBranch(currentDocId, branchId);
+  const catalogDocs = await refreshDocumentCatalog();
+  const existsInCatalog = catalogDocs.some((d) => d.documentId === currentDocId);
   const graph = await historyCtrl.refreshTimeline();
-  if (!loaded && (!graph || graph.commits.length === 0)) {
+  const hasHistory = Boolean(graph && Array.isArray(graph.commits) && graph.commits.length > 0);
+  const loaded = (hasHistory || existsInCatalog)
+    ? await loadExcelWorkbookForBranch(currentDocId, branchId)
+    : false;
+  if (!loaded && !hasHistory) {
     await historyCtrl.saveManualCheckpoint('Initial workbook', true);
   }
 })();

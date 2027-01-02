@@ -257,7 +257,7 @@ export function createStandaloneWorkbench({
 }) {
   const params = new URLSearchParams(location.search);
   let meta = getAppMeta(kind);
-  const workspaceId = params.get('workspace') || `studio-${kind}`;
+  const workspaceId = params.get('workspace') || `${kind}-main`;
   let currentDocId = params.get('doc') || meta.defaultDocId;
   let branchId = params.get('branch') || 'main';
 

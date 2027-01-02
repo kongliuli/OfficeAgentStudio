@@ -25,7 +25,7 @@
 | **PptAgent**（智办演示） | `.pptx` | `5184` | `/mcp/ppt` | **17** | Theme/Master/Layout 样式继承、递归 `GroupShape` 编辑、母版建页、形状/媒体管理、表格与原生 OOXML 图表 |
 
 - **极简单产品工作台 UI**：每个产品采用统一 **48px 极简顶栏** + 专注文档主画布 + **右侧 4-Tab 上下文面板**（收敛 LayerFS 分层版本图谱、多光标在线态、AI 过程重播、Agent Skills）+ **浮动 AI 重播胶囊**，坚持零构建原生 ES Module、严格 CSP（零内联事件处理器）与中英双语 i18n。
-- **当前 `main` 分支宿主说明**：在四产品独立宿主项目（Loops 1–5）完全合入前，当前 `main` 分支通过统一宿主 `src/Studio.Host`（默认端口 `5180`）同时承载上述 4 款应用视图（`/?app=excel`、`/?app=word`、`/?app=pdf`、`/?app=ppt`）以及全部 4 个隔离端点（`/mcp/excel`、`/mcp/word`、`/mcp/pdf`、`/mcp/ppt`）与全量兼容入口 `/mcp`（共 **48** 工具）。所有发布与验证脚本均自动探测独立宿主，未合入时自动回退至 `Studio.Host`。
+- **四产品独立宿主与兼容宿主**：4 个独立产品宿主（`src/Products/ExcelAgent:5181`、`WordAgent:5182`、`PdfAgent:5183`、`PptAgent:5184`）已全部合入 `main`，各自默认提供独立前端工作台（`/` 与 `/{kind}`）及隔离的 `/mcp/{kind}` 端点；同时保留一体化兼容宿主 `src/Studio.Host`（默认端口 `5180`，提供 `/excel`、`/word`、`/pdf`、`/ppt`、全部 4 个隔离端点与全量兼容入口 `/mcp` 共 **48** 工具）。
 
 ---
 
@@ -33,7 +33,7 @@
 
 - **48 个 MCP 工具与严格套件隔离**：支持 Streamable HTTP 与 `--stdio` 双传输模式，每款产品仅暴露 `4 共享 + 2 Skills + 专属格式工具`：
   - `/mcp/excel`（**16** 工具）、`/mcp/word`（**17** 工具）、`/mcp/pdf`（**16** 工具）、`/mcp/ppt`（**17** 工具），兼容入口 `/mcp`（**48** 工具）。
-- **Agent Skills 渐进式披露引擎（共 13 套）**：兼容 `SKILL.md` 标准，内置 **7** 套领域 Skill（`excel-sheet-organizer`、`word-contract-redline`、`word-report-formatter`、`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`），并默认通过 `Studio:ExternalSkillDirs` 挂载 **6** 套开源社区 Skill（`xlsx`、`docx`、`pptx`、`pdf`、`doc-coauthoring`、`invoice-organizer`，见 `src/Studio.Host/Skills/community/UPSTREAM.md`）；支持 L1 目录注入、`/skill-name` 显式激活与 `skill_list` / `skill_load` 全端点暴露。
+- **Agent Skills 渐进式披露引擎（共 13 套）**：兼容 `SKILL.md` 标准，内置 **7** 套领域 Skill（`excel-sheet-organizer`、`word-contract-redline`、`word-report-formatter`、`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`），并默认通过 `Studio:ExternalSkillDirs` 挂载 **6** 套开源社区 Skill（`xlsx`、`docx`、`pptx`、`pdf`、`doc-coauthoring`、`invoice-organizer`，见 `src/Studio.Core/Skills/community/UPSTREAM.md`）；支持 L1 目录注入、`/skill-name` 显式激活与 `skill_list` / `skill_load` 全端点暴露。
 - **多 Agent 并发光标 HUD & 浮动重播胶囊**：AI 操作文档时伴随可视化光标漫游、选区高亮框与涟漪脉冲，支持 `/api/canvas/cursors` 多光标注册、跟随跳转与 0.5x / 1x / 2x 逐帧重播。
 - **类 LayerFS 分层 Git 拓扑线**：热轨 SQLite（增量补丁 + Base/Delta 分层）+ 冷轨原生 Git（OOXML 规范化归档），支持悬停高亮依赖链、任意节点分叉、语义对比与四格式统一回滚。
 - **安全与审批基线**：路径穿越与保留文件名校验（`DocumentIdGuard`）、有界 OOXML 解压与 XML 实体防护、PDF 隐藏文本提示词注入告警，以及高危破坏性操作（删表、删块、脱敏、清空形状等）的 SEP-2322 单次审批闸门。

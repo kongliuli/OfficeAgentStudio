@@ -14,7 +14,7 @@ Office Agent Studio is a local-first, model-agnostic Office Agent workbench for 
 | **PptAgent** | `.pptx` | `5184` | `/mcp/ppt` | **17** | Theme/Master/Layout style resolution, recursive `GroupShape` edits, slide creation, shapes/media, tables & native OOXML charts |
 
 - **Minimalist Per-Product UI**: Each product uses a clean **48px topbar**, a focused document canvas, a **right-side 4-Tab contextual panel** (converging LayerFS version graph, multi-cursor presence, AI motion replay, and Agent Skills), and a **floating AI replay capsule**, preserving zero-build native ES Modules, strict CSP (no inline event handlers), and bilingual `zh-CN` / `en-US` i18n.
-- **Current `main` Host Note**: While the standalone host projects (Loops 1–5) are still landing, `main` launches all 4 products through the unified host `src/Studio.Host` on port `5180` (`/?app=excel`, `/?app=word`, `/?app=pdf`, `/?app=ppt`), exposing all 4 isolated MCP endpoints (`/mcp/excel`, `/mcp/word`, `/mcp/pdf`, `/mcp/ppt`) plus `/mcp` (48 tools). All publish, smoke, and regression scripts auto-discover standalone product hosts when present and fall back cleanly to `Studio.Host`.
+- **4-Product Independent Hosts & Unified Compatibility Host**: All 4 standalone product hosts (`src/Products/ExcelAgent:5181`, `WordAgent:5182`, `PdfAgent:5183`, `PptAgent:5184`) are landed on `main`, each serving its dedicated standalone workbench (`/` and `/{kind}`) and isolated `/mcp/{kind}` endpoint. The all-in-one compatibility host `src/Studio.Host` (port `5180`) remains available for multi-format sessions and `/mcp` (48 tools).
 
 ## Highlights (`v2.1.0`)
 

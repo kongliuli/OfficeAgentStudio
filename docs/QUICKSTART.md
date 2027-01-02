@@ -76,7 +76,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-local.ps1
 node scripts/smoke-product.mjs --product all
 ```
 
-Both `scripts/publish-products.mjs` and `scripts/publish-local.ps1` auto-discover standalone product hosts (`ExcelAgent`, `WordAgent`, `PdfAgent`, `PptAgent`) when present and fall back to `Studio.Host` while Loops 1–5 are landing. Smoke scripts isolate runtime state in a temporary `Studio__DataDir` and always terminate spawned child processes. Keep `publish/`, `bin/`, `obj/`, and `.officegit/` out of commits.
+Both `scripts/publish-products.mjs` and `scripts/publish-local.ps1` auto-discover the 4 standalone product hosts (`ExcelAgent`, `WordAgent`, `PdfAgent`, `PptAgent`) under `src/Products/*` (falling back to `Studio.Host` only if standalone projects are absent). Smoke scripts isolate runtime state in a temporary `Studio__DataDir` and always terminate spawned child processes. Keep `publish/`, `bin/`, `obj/`, and `.officegit/` out of commits.
 
 ## 5. Safety Notes
 
