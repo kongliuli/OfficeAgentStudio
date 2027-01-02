@@ -1,6 +1,6 @@
 # Office Agent Studio (`v2.1.0`)
 
-Office Agent Studio is a local-first, model-agnostic Office Agent workbench for Excel, Word, PDF, and PowerPoint. It combines deterministic document engines (including `WordDeepEngine`), a hot SQLite history, a cold Git archive, **48 MCP tools**, and **13 Agent Skills** over Streamable HTTP and `--stdio`.
+Office Agent Studio is a local-first, model-agnostic Office Agent workbench for Excel, Word, PDF, and PowerPoint. It combines deterministic document engines (including `WordDeepEngine`), a hot SQLite history, a cold Git archive, **51 MCP tools**, and **13 Agent Skills** over Streamable HTTP and `--stdio`.
 
 ## 4-Product Independent Architecture
 
@@ -10,15 +10,15 @@ Office Agent Studio is a local-first, model-agnostic Office Agent workbench for 
 | :--- | :--- | ---: | :--- | ---: | :--- |
 | **ExcelAgent** | `.xlsx` | `5181` | `/mcp/excel` | **16** | `excel_write_table`, `excel_transform_range`, DFS formula cycle detection, multi-cursor presence |
 | **WordAgent** | `.docx` | `5182` | `/mcp/word` | **17** | `WordDeepEngine` (`word_format_blocks`, `word_manage_table`, `word_manage_sections`, `word_insert_media`), 3-column workbench with outline TOC, headers/footers, comment reply/delete, Markdown export |
-| **PdfAgent** | `.pdf` | `5183` | `/mcp/pdf` | **16** | PDFsharp physical baked export, merge/split/rotate/watermark/redaction, AcroForm read/write, XY-Cut layout & table Markdown extraction, lazy-rendered reader |
+| **PdfAgent** | `.pdf` | `5183` | `/mcp/pdf` | **19** | PDFsharp physical baked export, merge/split/rotate/watermark/redaction, multi-document diff review, scanned-page layout & visual reading assist, batch AcroForm auto-fill & flatten, XY-Cut table Markdown extraction, lazy-rendered reader |
 | **PptAgent** | `.pptx` | `5184` | `/mcp/ppt` | **17** | Theme/Master/Layout style resolution, recursive `GroupShape` edits, slide creation, shapes/media, tables & native OOXML charts |
 
 - **Minimalist Per-Product UI**: Each product uses a clean **48px topbar**, a focused document canvas, a **right-side 4-Tab contextual panel** (converging LayerFS version graph, multi-cursor presence, AI motion replay, and Agent Skills), and a **floating AI replay capsule**, preserving zero-build native ES Modules, strict CSP (no inline event handlers), and bilingual `zh-CN` / `en-US` i18n.
-- **Current `main` Host Note**: While the standalone host projects (Loops 1–5) are still landing, `main` launches all 4 products through the unified host `src/Studio.Host` on port `5180` (`/?app=excel`, `/?app=word`, `/?app=pdf`, `/?app=ppt`), exposing all 4 isolated MCP endpoints (`/mcp/excel`, `/mcp/word`, `/mcp/pdf`, `/mcp/ppt`) plus `/mcp` (48 tools). All publish, smoke, and regression scripts auto-discover standalone product hosts when present and fall back cleanly to `Studio.Host`.
+- **Current `main` Host Note**: While the standalone host projects (Loops 1–5) are still landing, `main` launches all 4 products through the unified host `src/Studio.Host` on port `5180` (`/?app=excel`, `/?app=word`, `/?app=pdf`, `/?app=ppt`), exposing all 4 isolated MCP endpoints (`/mcp/excel`, `/mcp/word`, `/mcp/pdf`, `/mcp/ppt`) plus `/mcp` (51 tools). All publish, smoke, and regression scripts auto-discover standalone product hosts when present and fall back cleanly to `Studio.Host`.
 
 ## Highlights (`v2.1.0`)
 
-- **48 MCP Tools**: Strictly isolated per-product endpoints (`16` Excel, `17` Word, `16` PDF, `17` PPT; each includes 4 shared + 2 skill tools), plus `/mcp` exposing all 48 tools.
+- **51 MCP Tools**: Strictly isolated per-product endpoints (`16` Excel, `17` Word, `19` PDF, `17` PPT; each includes 4 shared + 2 skill tools), plus `/mcp` exposing all 51 tools.
 - **13 Agent Skills** (`skill_list` / `skill_load`, `/skill-name` trigger): **7 built-in skills** (`excel-sheet-organizer`, `word-contract-redline`, `word-report-formatter`, `pdf-deep-analysis`, `pdf-contract-review`, `ppt-deck-builder`, `ppt-polish-and-audit`) plus **6 mounted community skills** (`xlsx`, `docx`, `pptx`, `pdf` with `references/`, `doc-coauthoring`, `invoice-organizer`) via `Studio:ExternalSkillDirs`.
 - **Multi-Agent Cursors & Floating Replay Capsule**: Live cursor presence (`/api/canvas/cursors`), selection highlights, follow/jump controls, and 0.5x / 1x / 2x replay.
 - **Security & Approvals**: Cross-platform `DocumentIdGuard` path-traversal protection, bounded OOXML archive/XML parsing, PDF hidden-text prompt-injection alerts, and single-use SEP-2322 approval tickets for destructive operations.

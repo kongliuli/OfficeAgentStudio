@@ -471,3 +471,371 @@
   justify-content: flex-end;
   gap: 6px;
 }
+
+/* v3.0 Deepening: Compare Diff, Layout & Vision Overlay, and Batch AcroForm Styles */
+.pdf-workbench-grid.has-context-drawer {
+  grid-template-columns: 1fr 312px;
+}
+
+.pdf-workbench-grid.has-left-nav.has-context-drawer {
+  grid-template-columns: 204px 1fr 312px;
+}
+
+.pdf-scanned-pill {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.pdf-drawer-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+}
+
+.pdf-subtab-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.pdf-subtab-btn.active {
+  background: #ffffff;
+  color: var(--accent);
+  border-color: var(--border-soft);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.pdf-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pdf-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pdf-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-main);
+  cursor: pointer;
+  user-select: none;
+}
+
+.pdf-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pdf-filter-chip {
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pdf-filter-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pdf-filter-chip.tone-added.active {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #166534;
+}
+
+.pdf-filter-chip.tone-removed.active {
+  background: #fee2e2;
+  border-color: #dc2626;
+  color: #991b1b;
+}
+
+.pdf-filter-chip.tone-modified.active {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+}
+
+.pdf-info-banner {
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+}
+
+.pdf-info-banner.warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.pdf-info-banner.ok {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #166534;
+}
+
+.pdf-diff-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.pdf-diff-badge.added {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.pdf-diff-badge.removed {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.pdf-diff-badge.modified {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.pdf-diff-line-old {
+  font-size: 11px;
+  color: #991b1b;
+  text-decoration: line-through;
+  word-break: break-word;
+}
+
+.pdf-diff-line-new {
+  font-size: 11px;
+  color: #166534;
+  word-break: break-word;
+}
+
+/* Diff Canvas Overlay Boxes */
+.pdf-diff-box {
+  position: absolute;
+  border-radius: 3px;
+  pointer-events: auto;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: box-shadow 0.15s ease;
+}
+
+.pdf-diff-box.added {
+  background: rgba(34, 197, 94, 0.24);
+  border: 1.5px solid #16a34a;
+}
+
+.pdf-diff-box.removed {
+  background: rgba(239, 68, 68, 0.24);
+  border: 1.5px dashed #dc2626;
+}
+
+.pdf-diff-box.modified {
+  background: rgba(245, 158, 11, 0.26);
+  border: 1.5px solid #d97706;
+}
+
+.pdf-diff-box.selected {
+  box-shadow: 0 0 0 2.5px var(--accent);
+  z-index: 4;
+}
+
+/* Layout Region Overlay Boxes */
+.pdf-layout-box {
+  position: absolute;
+  border-radius: 3px;
+  pointer-events: auto;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: opacity 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pdf-layout-box.dimmed {
+  opacity: 0.22;
+}
+
+.pdf-layout-box.focused {
+  box-shadow: 0 0 0 2.5px var(--accent), 0 0 0 9999px rgba(15, 23, 42, 0.14);
+  z-index: 5;
+}
+
+.pdf-layout-box.type-title {
+  border: 1.5px solid #2563eb;
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.pdf-layout-box.type-body {
+  border: 1px dashed #64748b;
+  background: rgba(100, 116, 139, 0.08);
+}
+
+.pdf-layout-box.type-table {
+  border: 1.5px solid #7c3aed;
+  background: rgba(124, 58, 237, 0.12);
+}
+
+.pdf-layout-box.type-image {
+  border: 1.5px solid #0891b2;
+  background: rgba(8, 145, 178, 0.12);
+}
+
+.pdf-layout-box.type-stamp {
+  border: 2px solid #dc2626;
+  background: rgba(220, 38, 38, 0.15);
+}
+
+.pdf-layout-box.type-signature {
+  border: 2px solid #ea580c;
+  background: rgba(234, 88, 12, 0.15);
+}
+
+.pdf-layout-box.type-header_footer {
+  border: 1px dotted #94a3b8;
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.pdf-layout-tag {
+  position: absolute;
+  top: -15px;
+  left: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  background: #1e293b;
+  color: #ffffff;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Visual Reading Enhancement Filter Presets (CSP-safe CSS classes) */
+.pdf-scroll-stage.pdf-vision-contrast .pdf-page-canvas {
+  filter: contrast(1.38) brightness(1.03);
+}
+
+.pdf-scroll-stage.pdf-vision-crisp .pdf-page-canvas {
+  filter: contrast(1.55) grayscale(0.85) brightness(1.06);
+}
+
+.pdf-scroll-stage.pdf-vision-softdark .pdf-page-canvas {
+  filter: invert(0.88) hue-rotate(180deg) contrast(1.08);
+}
+
+/* Batch AcroForm UI */
+.pdf-batch-textarea {
+  width: 100%;
+  min-height: 108px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 8px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #ffffff;
+  color: var(--text-main);
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.pdf-batch-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.pdf-meta-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-soft);
+}
+
+.pdf-meta-tag.req {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.pdf-meta-tag.ok {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #166534;
+}
+
+.pdf-meta-tag.warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.pdf-drawer-gap {
+  margin-bottom: 6px;
+}
+
+.pdf-field-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 3px;
+}
+
+.pdf-result-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.pdf-mini-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pdf-mini-link-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}

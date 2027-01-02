@@ -19,6 +19,9 @@ public sealed class PdfDocumentStore
     private readonly DocumentLockRegistry _locks;
     private readonly NativeGitColdRepository? _coldRepo;
     private readonly PdfPhysicalWriter _physicalWriter;
+    private readonly PdfDiffEngine _diffEngine;
+    private readonly PdfLayoutVisionEngine _layoutVisionEngine;
+    private readonly PdfBatchFormEngine _batchFormEngine;
 
     public PdfDocumentStore(
         string docsRoot,
@@ -35,6 +38,9 @@ public sealed class PdfDocumentStore
         _locks = locks ?? DocumentLockRegistry.Shared;
         _coldRepo = coldRepo;
         _physicalWriter = physicalWriter ?? new PdfPhysicalWriter();
+        _diffEngine = new PdfDiffEngine(_inspector);
+        _layoutVisionEngine = new PdfLayoutVisionEngine();
+        _batchFormEngine = new PdfBatchFormEngine(_physicalWriter);
     }
 
     private Task<IDisposable> AcquireDocLockAsync(string documentId, CancellationToken ct) =>
@@ -126,6 +132,107 @@ public sealed class PdfDocumentStore
         var path = ResolvePdfPath(documentId);
         var fields = _physicalWriter.InspectAcroForms(path);
         return new PdfInspectFormsResult(documentId, fields.Count, fields, PdfPigInspector.DefaultUntrustedNotice);
+    }
+
+    public async Task<PdfCompareResult> CompareDocumentsAsync(
+        string baselineDocumentId,
+        string revisedDocumentId,
+        int startPage = 1,
+        int? endPage = null,
+        bool ignoreWhitespace = true,
+        bool ignoreCase = false,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(baselineDocumentId);
+        ValidateDocumentId(revisedDocumentId);
+
+        var lockIds = new SortedSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            baselineDocumentId,
+            revisedDocumentId
+        };
+        var heldLocks = new List<IDisposable>(lockIds.Count);
+        try
+        {
+            foreach (var id in lockIds)
+            {
+                heldLocks.Add(await AcquireDocLockAsync(id, ct));
+            }
+
+            var baselinePath = ResolvePdfPath(baselineDocumentId, createSampleIfMissing: true);
+            var revisedPath = ResolvePdfPath(revisedDocumentId, createSampleIfMissing: false);
+            return _diffEngine.Compare(
+                baselineDocumentId,
+                baselinePath,
+                revisedDocumentId,
+                revisedPath,
+                startPage,
+                endPage,
+                ignoreWhitespace,
+                ignoreCase);
+        }
+        finally
+        {
+            for (var i = heldLocks.Count - 1; i >= 0; i--)
+            {
+                heldLocks[i].Dispose();
+            }
+        }
+    }
+
+    public async Task<PdfLayoutVisionResult> AnalyzeLayoutAndVisionAsync(
+        string documentId,
+        int startPage = 1,
+        int? endPage = null,
+        bool stripHiddenText = true,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(documentId);
+        using var _ = await AcquireDocLockAsync(documentId, ct);
+        var path = ResolvePdfPath(documentId);
+        return _layoutVisionEngine.Analyze(documentId, path, startPage, endPage, stripHiddenText);
+    }
+
+    public async Task<PdfBatchFillFormsResult> BatchFillFormsAsync(
+        string workspaceId,
+        string branchId,
+        string templateDocumentId,
+        PdfBatchFillFormsRequest request,
+        string? commitMessage = null,
+        CancellationToken ct = default)
+    {
+        ValidateDocumentId(templateDocumentId);
+        using var _ = await AcquireDocLockAsync(templateDocumentId, ct);
+        var templatePath = ResolvePdfPath(templateDocumentId);
+
+        var result = _batchFormEngine.ExecuteBatchFill(templateDocumentId, templatePath, _docsRoot, request);
+
+        var pageCount = GetPageCountFast(templatePath);
+        var overlayState = await LoadOverlayLockedAsync(templateDocumentId, pageCount, ct);
+        var author = string.IsNullOrWhiteSpace(request.Author) ? "agent:mcp" : request.Author.Trim();
+        var message = string.IsNullOrWhiteSpace(commitMessage)
+            ? $"批量填报 AcroForm 表单：成功 {result.SucceededCount}/{result.TotalRecords} 份{(result.Flattened ? "（已扁平化）" : string.Empty)}"
+            : commitMessage;
+
+        var track = await CommitHotSnapshotLockedAsync(
+            workspaceId,
+            branchId,
+            templateDocumentId,
+            overlayState,
+            author,
+            message,
+            new
+            {
+                tool = "pdf_batch_fill_forms",
+                templateDocumentId,
+                result.TotalRecords,
+                result.SucceededCount,
+                result.FailedCount,
+                result.Flattened
+            },
+            ct);
+
+        return result with { HotCommitId = track.HotCommitId };
     }
 
     public string ResolveBakedPdfPath(string documentId)

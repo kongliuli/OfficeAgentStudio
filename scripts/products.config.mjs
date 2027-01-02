@@ -10,11 +10,11 @@ export const REPO_ROOT = path.resolve(__dirname, '..');
 
 export const STUDIO_METADATA = Object.freeze({
   version: '2.1.0',
-  totalMcpTools: 48,
+  totalMcpTools: 51,
   totalSkills: 13,
   builtinSkills: 7,
   communitySkills: 6,
-  xunitTestCount: 79,
+  xunitTestCount: 83,
   mcpProtocolVersion: '2025-11-25',
   stdioProtocolVersion: '2026-07-28'
 });
@@ -67,13 +67,16 @@ export const PRODUCTS = Object.freeze([
     mcpPath: '/mcp/pdf',
     fallbackRoute: '/?app=pdf',
     viewRoute: '/pdf',
-    expectedToolCount: 16,
+    expectedToolCount: 19,
     requiredTools: [
       'pdf_inspect_structure',
       'pdf_read_pages',
       'pdf_export_baked',
       'pdf_manage_pages',
       'pdf_inspect_forms',
+      'pdf_compare_documents',
+      'pdf_analyze_layout_and_vision',
+      'pdf_batch_fill_forms',
       'skill_list',
       'skill_load'
     ],

@@ -1,7 +1,7 @@
 # Office Agent Studio (`v2.1.0`) · 智办 AI 办公套件
 
-> **Local-first, model-agnostic Office Agent workbench with `WordDeepEngine`, 48 MCP tools, 13 Agent Skills, live AI motion replay, and LayerFS-style Office-Git time machine.**  
-> **离线优先、模型无关的 AI 办公套件（`v2.1.0`）：提供 `WordDeepEngine`、48 个 MCP 工具、13 套 Agent Skills、实时 AI 动画演示与过程重播、类 LayerFS 分层版本线，以及面向四款独立产品的隔离 MCP 宿主。**
+> **Local-first, model-agnostic Office Agent workbench with `WordDeepEngine`, 51 MCP tools, 13 Agent Skills, live AI motion replay, and LayerFS-style Office-Git time machine.**  
+> **离线优先、模型无关的 AI 办公套件（`v2.1.0`）：提供 `WordDeepEngine`、51 个 MCP 工具、13 套 Agent Skills、实时 AI 动画演示与过程重播、类 LayerFS 分层版本线，以及面向四款独立产品的隔离 MCP 宿主。**
 
 <p align="center">
   <img src="docs/media/studio-demo.gif" alt="Office Agent Studio Demo Animation" width="92%" />
@@ -21,18 +21,18 @@
 | :--- | :--- | ---: | :--- | ---: | :--- |
 | **ExcelAgent**（智办表格） | `.xlsx` | `5181` | `/mcp/excel` | **16** | 批量建表 `excel_write_table`、区域变换 `excel_transform_range`、公式环检测、多光标聚焦 |
 | **WordAgent**（智办文档） | `.docx` | `5182` | `/mcp/word` | **17** | `WordDeepEngine` 深度排版/原生列表、表格 CRUD 与单元格合并、页眉页脚/页面设置、图片嵌入、批注回复删除、Markdown 导出、三栏文档工作台 |
-| **PdfAgent**（智办 PDF） | `.pdf` | `5183` | `/mcp/pdf` | **16** | PDFsharp 物理烘焙导出、页面合并/拆分/旋转/水印/不可逆脱敏、AcroForm 读写、XY-Cut 双栏与表格提取、视觉读页与懒渲染阅读器 |
+| **PdfAgent**（智办 PDF） | `.pdf` | `5183` | `/mcp/pdf` | **19** | PDFsharp 物理烘焙导出、页面合并/拆分/旋转/水印/不可逆脱敏、多文档差异对比、扫描件版面分析与视觉读页增强、AcroForm 单份/批量自动填报与扁平化、XY-Cut 双栏与表格提取、懒渲染阅读器 |
 | **PptAgent**（智办演示） | `.pptx` | `5184` | `/mcp/ppt` | **17** | Theme/Master/Layout 样式继承、递归 `GroupShape` 编辑、母版建页、形状/媒体管理、表格与原生 OOXML 图表 |
 
 - **极简单产品工作台 UI**：每个产品采用统一 **48px 极简顶栏** + 专注文档主画布 + **右侧 4-Tab 上下文面板**（收敛 LayerFS 分层版本图谱、多光标在线态、AI 过程重播、Agent Skills）+ **浮动 AI 重播胶囊**，坚持零构建原生 ES Module、严格 CSP（零内联事件处理器）与中英双语 i18n。
-- **当前 `main` 分支宿主说明**：在四产品独立宿主项目（Loops 1–5）完全合入前，当前 `main` 分支通过统一宿主 `src/Studio.Host`（默认端口 `5180`）同时承载上述 4 款应用视图（`/?app=excel`、`/?app=word`、`/?app=pdf`、`/?app=ppt`）以及全部 4 个隔离端点（`/mcp/excel`、`/mcp/word`、`/mcp/pdf`、`/mcp/ppt`）与全量兼容入口 `/mcp`（共 **48** 工具）。所有发布与验证脚本均自动探测独立宿主，未合入时自动回退至 `Studio.Host`。
+- **当前 `main` 分支宿主说明**：在四产品独立宿主项目（Loops 1–5）完全合入前，当前 `main` 分支通过统一宿主 `src/Studio.Host`（默认端口 `5180`）同时承载上述 4 款应用视图（`/?app=excel`、`/?app=word`、`/?app=pdf`、`/?app=ppt`）以及全部 4 个隔离端点（`/mcp/excel`、`/mcp/word`、`/mcp/pdf`、`/mcp/ppt`）与全量兼容入口 `/mcp`（共 **51** 工具）。所有发布与验证脚本均自动探测独立宿主，未合入时自动回退至 `Studio.Host`。
 
 ---
 
 ## 核心特性 / Highlights (`v2.1.0`)
 
-- **48 个 MCP 工具与严格套件隔离**：支持 Streamable HTTP 与 `--stdio` 双传输模式，每款产品仅暴露 `4 共享 + 2 Skills + 专属格式工具`：
-  - `/mcp/excel`（**16** 工具）、`/mcp/word`（**17** 工具）、`/mcp/pdf`（**16** 工具）、`/mcp/ppt`（**17** 工具），兼容入口 `/mcp`（**48** 工具）。
+- **51 个 MCP 工具与严格套件隔离**：支持 Streamable HTTP 与 `--stdio` 双传输模式，每款产品仅暴露 `4 共享 + 2 Skills + 专属格式工具`：
+  - `/mcp/excel`（**16** 工具）、`/mcp/word`（**17** 工具）、`/mcp/pdf`（**19** 工具）、`/mcp/ppt`（**17** 工具），兼容入口 `/mcp`（**51** 工具）。
 - **Agent Skills 渐进式披露引擎（共 13 套）**：兼容 `SKILL.md` 标准，内置 **7** 套领域 Skill（`excel-sheet-organizer`、`word-contract-redline`、`word-report-formatter`、`pdf-deep-analysis`、`pdf-contract-review`、`ppt-deck-builder`、`ppt-polish-and-audit`），并默认通过 `Studio:ExternalSkillDirs` 挂载 **6** 套开源社区 Skill（`xlsx`、`docx`、`pptx`、`pdf`、`doc-coauthoring`、`invoice-organizer`，见 `src/Studio.Host/Skills/community/UPSTREAM.md`）；支持 L1 目录注入、`/skill-name` 显式激活与 `skill_list` / `skill_load` 全端点暴露。
 - **多 Agent 并发光标 HUD & 浮动重播胶囊**：AI 操作文档时伴随可视化光标漫游、选区高亮框与涟漪脉冲，支持 `/api/canvas/cursors` 多光标注册、跟随跳转与 0.5x / 1x / 2x 逐帧重播。
 - **类 LayerFS 分层 Git 拓扑线**：热轨 SQLite（增量补丁 + Base/Delta 分层）+ 冷轨原生 Git（OOXML 规范化归档），支持悬停高亮依赖链、任意节点分叉、语义对比与四格式统一回滚。
@@ -106,7 +106,7 @@ dotnet run --project src/Products/PptAgent/PptAgent.csproj     --urls http://127
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `src/Products/ExcelAgent` | `http://127.0.0.1:5181` | `/mcp/excel` (16 工具) | `.officegit-excel` | `excel-sheet-organizer` | `scripts/publish-excel.ps1` |
 | `src/Products/WordAgent` | `http://127.0.0.1:5182` | `/mcp/word` (17 工具，含 `WordDeepEngine`) | `.officegit-word` | `word-contract-redline`, `word-report-formatter` | `scripts/publish-word.ps1` |
-| `src/Products/PdfAgent` | `http://127.0.0.1:5183` | `/mcp/pdf` (16 工具) | `.officegit-pdf` | `pdf-contract-review`, `pdf-deep-analysis` | `scripts/publish-pdf.ps1` |
+| `src/Products/PdfAgent` | `http://127.0.0.1:5183` | `/mcp/pdf` (19 工具) | `.officegit-pdf` | `pdf-contract-review`, `pdf-deep-analysis` | `scripts/publish-pdf.ps1` |
 | `src/Products/PptAgent` | `http://127.0.0.1:5184` | `/mcp/ppt` (17 工具) | `.officegit-ppt` | `ppt-deck-builder`, `ppt-polish-and-audit` | `scripts/publish-ppt.ps1` |
 
 ```bash

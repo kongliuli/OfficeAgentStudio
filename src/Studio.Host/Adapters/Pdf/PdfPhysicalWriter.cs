@@ -499,6 +499,8 @@ public sealed class PdfPhysicalWriter
             var pageBox = doc.Pages[Math.Clamp(pageNum - 1, 0, doc.PageCount - 1)];
             var bbox = ExtractFieldNormalizedBBox(field, pageBox.Width.Point, pageBox.Height.Point);
             var (fieldType, value, options) = ExtractFieldDetails(field);
+            var fieldFlags = field.Elements.GetInteger("/Ff");
+            var isRequired = (fieldFlags & 0x02) != 0;
 
             result.Add(new PdfFormFieldInfo(
                 Name: field.Name,
@@ -507,19 +509,25 @@ public sealed class PdfPhysicalWriter
                 Options: options,
                 PageNumber: pageNum,
                 BBox: bbox,
-                ReadOnly: field.ReadOnly));
+                ReadOnly: field.ReadOnly,
+                Required: isRequired));
         }
 
         return result;
     }
 
-    public int FillAcroForms(string sourcePdfPath, string outputPdfPath, IReadOnlyDictionary<string, string> fieldValues)
+    public int FillAcroForms(
+        string sourcePdfPath,
+        string outputPdfPath,
+        IReadOnlyDictionary<string, string> fieldValues,
+        bool flatten = false)
     {
         EnsureFileExists(sourcePdfPath);
+        StudioPdfFontResolver.EnsureRegistered();
         var fullSource = Path.GetFullPath(sourcePdfPath);
         var fullOutput = Path.GetFullPath(outputPdfPath);
 
-        if (fieldValues is null || fieldValues.Count == 0)
+        if ((fieldValues is null || fieldValues.Count == 0) && !flatten)
         {
             if (!string.Equals(fullSource, fullOutput, StringComparison.OrdinalIgnoreCase))
             {
@@ -548,44 +556,54 @@ public sealed class PdfPhysicalWriter
         }
 
         var updated = 0;
-        foreach (var kv in fieldValues)
+        if (fieldValues is not null)
         {
-            var field = form.Fields[kv.Key];
-            if (field is null || field.ReadOnly) continue;
-
-            switch (field)
+            foreach (var kv in fieldValues)
             {
-                case PdfTextField textField:
-                    textField.Value = new PdfString(kv.Value, PdfStringEncoding.Unicode);
-                    updated++;
-                    break;
-                case PdfCheckBoxField checkBox:
+                var field = form.Fields[kv.Key];
+                if (field is null || field.ReadOnly) continue;
+
+                switch (field)
                 {
-                    var isChecked = IsTruthyCheckboxValue(kv.Value);
-                    var stateName = isChecked ? "/Yes" : "/Off";
-                    checkBox.Elements.SetName("/V", stateName);
-                    checkBox.Elements.SetName("/AS", stateName);
-                    updated++;
-                    break;
+                    case PdfTextField textField:
+                        textField.Value = new PdfString(kv.Value, PdfStringEncoding.Unicode);
+                        updated++;
+                        break;
+                    case PdfCheckBoxField checkBox:
+                    {
+                        var isChecked = IsTruthyCheckboxValue(kv.Value);
+                        var stateName = isChecked ? "/Yes" : "/Off";
+                        checkBox.Elements.SetName("/V", stateName);
+                        checkBox.Elements.SetName("/AS", stateName);
+                        updated++;
+                        break;
+                    }
+                    case PdfComboBoxField comboBox:
+                        comboBox.Value = new PdfString(kv.Value, PdfStringEncoding.Unicode);
+                        updated++;
+                        break;
+                    case PdfListBoxField listBox:
+                        listBox.Value = new PdfString(kv.Value, PdfStringEncoding.Unicode);
+                        updated++;
+                        break;
+                    case PdfRadioButtonField radio:
+                        var nameVal = kv.Value.Trim();
+                        radio.Value = new PdfName(nameVal.StartsWith('/') ? nameVal : "/" + nameVal);
+                        updated++;
+                        break;
+                    default:
+                        field.Value = new PdfString(kv.Value, PdfStringEncoding.Unicode);
+                        updated++;
+                        break;
                 }
-                case PdfComboBoxField comboBox:
-                    comboBox.Value = new PdfString(kv.Value, PdfStringEncoding.Unicode);
-                    updated++;
-                    break;
-                case PdfListBoxField listBox:
-                    listBox.Value = new PdfString(kv.Value, PdfStringEncoding.Unicode);
-                    updated++;
-                    break;
-                case PdfRadioButtonField radio:
-                    var nameVal = kv.Value.Trim();
-                    radio.Value = new PdfName(nameVal.StartsWith('/') ? nameVal : "/" + nameVal);
-                    updated++;
-                    break;
-                default:
-                    field.Value = new PdfString(kv.Value, PdfStringEncoding.Unicode);
-                    updated++;
-                    break;
             }
+        }
+
+        if (flatten)
+        {
+            FlattenAcroFormFields(doc, form, fieldValues);
+            SaveAtomically(doc, fullOutput);
+            return updated;
         }
 
         if (updated > 0)
@@ -599,6 +617,113 @@ public sealed class PdfPhysicalWriter
         }
 
         return updated;
+    }
+
+    private static void FlattenAcroFormFields(
+        PdfDocument doc,
+        PdfAcroForm form,
+        IReadOnlyDictionary<string, string>? overrides)
+    {
+        var pageObjToNum = new Dictionary<PdfObjectID, int>();
+        var annotObjToPage = new Dictionary<PdfObjectID, int>();
+        for (var i = 0; i < doc.PageCount; i++)
+        {
+            var page = doc.Pages[i];
+            var pageNum = i + 1;
+            if (page.Reference is not null)
+            {
+                pageObjToNum[page.Reference.ObjectID] = pageNum;
+            }
+
+            var annots = page.Elements.GetArray("/Annots");
+            if (annots is null) continue;
+            foreach (var item in annots.Elements)
+            {
+                if (item is PdfReference annotRef)
+                {
+                    annotObjToPage[annotRef.ObjectID] = pageNum;
+                }
+            }
+        }
+
+        var drawByPage = new Dictionary<int, List<(NormalizedBBox BBox, string FieldType, string DisplayText)>>();
+        foreach (var rawName in form.Fields.Names)
+        {
+            var field = form.Fields[rawName];
+            if (field is null) continue;
+
+            var pageNum = ResolveFieldPageNumber(field, pageObjToNum, annotObjToPage);
+            var page = doc.Pages[Math.Clamp(pageNum - 1, 0, doc.PageCount - 1)];
+            var bbox = ExtractFieldNormalizedBBox(field, page.Width.Point, page.Height.Point);
+            if (bbox is null) continue;
+
+            var (fieldType, currentVal, _) = ExtractFieldDetails(field);
+            var effectiveVal = overrides is not null && overrides.TryGetValue(field.Name, out var ov)
+                ? ov
+                : (currentVal ?? string.Empty);
+
+            if (!drawByPage.TryGetValue(pageNum, out var list))
+            {
+                list = [];
+                drawByPage[pageNum] = list;
+            }
+            list.Add((bbox, fieldType, effectiveVal));
+        }
+
+        var textBrush = new XSolidBrush(XColor.FromArgb(255, 15, 23, 42));
+        var boxPen = new XPen(XColor.FromArgb(200, 71, 85, 105), 0.9);
+        var checkPen = new XPen(XColor.FromArgb(255, 15, 23, 42), 1.5);
+
+        foreach (var kv in drawByPage)
+        {
+            var page = doc.Pages[Math.Clamp(kv.Key - 1, 0, doc.PageCount - 1)];
+            var w = page.Width.Point;
+            var h = page.Height.Point;
+
+            using var gfx = XGraphics.FromPdfPage(page, XGraphicsPdfPageOptions.Append);
+            foreach (var (bbox, fieldType, displayText) in kv.Value)
+            {
+                var rect = ToXRect(bbox, w, h);
+                if (fieldType == "checkbox")
+                {
+                    gfx.DrawRectangle(boxPen, rect);
+                    if (IsTruthyCheckboxValue(displayText))
+                    {
+                        var padX = Math.Max(1.5, rect.Width * 0.22);
+                        var padY = Math.Max(1.5, rect.Height * 0.22);
+                        gfx.DrawLine(checkPen, rect.Left + padX, rect.Top + rect.Height * 0.52, rect.Left + rect.Width * 0.44, rect.Bottom - padY);
+                        gfx.DrawLine(checkPen, rect.Left + rect.Width * 0.44, rect.Bottom - padY, rect.Right - padX, rect.Top + padY);
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(displayText))
+                {
+                    var fontSize = Math.Clamp(rect.Height * 0.58, 7.5, 13.0);
+                    var font = StudioPdfFontResolver.CreateFont(displayText, fontSize, bold: false);
+                    var padded = new XRect(rect.Left + 2, rect.Top, Math.Max(4, rect.Width - 4), rect.Height);
+                    gfx.DrawString(displayText, font, textBrush, padded, XStringFormats.CenterLeft);
+                }
+            }
+        }
+
+        // Remove Widget annotations from every page and remove /AcroForm dictionary from catalog
+        for (var i = 0; i < doc.PageCount; i++)
+        {
+            var page = doc.Pages[i];
+            var annots = page.Elements.GetArray("/Annots");
+            if (annots is null) continue;
+
+            for (var idx = annots.Elements.Count - 1; idx >= 0; idx--)
+            {
+                var elem = annots.Elements[idx];
+                var dict = elem is PdfReference r ? r.Value as PdfDictionary : elem as PdfDictionary;
+                if (dict is not null && string.Equals(dict.Elements.GetName("/Subtype"), "/Widget", StringComparison.Ordinal))
+                {
+                    annots.Elements.RemoveAt(idx);
+                }
+            }
+        }
+
+        doc.Internals.Catalog.Elements.Remove("/AcroForm");
     }
 
     private static int DrawHighlightsOnPage(PdfPage page, IReadOnlyList<PdfOverlayHighlight> highlights)

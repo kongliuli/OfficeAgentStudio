@@ -325,6 +325,358 @@ public sealed class PdfDeepEngineTests : IDisposable
         Assert.Equal("canvas_unavailable", imgRes.StructuredContent?.GetProperty("status").GetString());
     }
 
+    [Fact]
+    public async Task PdfDiffEngine_DetectsAddedRemovedModifiedAndExtraPages_WithNormalizedBBoxes()
+    {
+        var basePath = Path.Combine(_tempRoot, "contract-v1.pdf");
+        var revPath = Path.Combine(_tempRoot, "contract-v2.pdf");
+
+        CreateMultiLinePdf(basePath,
+        [
+            [
+                "Master Services Agreement",
+                "Payment Terms: Net 30 days from invoice date.",
+                "Liability Cap: USD 100,000 total aggregate.",
+                "Governing Law: State of Delaware."
+            ]
+        ]);
+        CreateMultiLinePdf(revPath,
+        [
+            [
+                "Master Services Agreement",
+                "Payment Terms: Net 60 days from invoice date.",
+                "Governing Law: State of Delaware.",
+                "Auto-Renewal: 12 months unless terminated."
+            ],
+            [
+                "Appendix A: Service Level Agreement"
+            ]
+        ]);
+
+        var engine = new PdfDiffEngine();
+        var diff = engine.Compare("contract-v1", basePath, "contract-v2", revPath);
+
+        Assert.Equal(1, diff.BaselinePageCount);
+        Assert.Equal(2, diff.RevisedPageCount);
+        Assert.Equal(2, diff.Pages.Count);
+        Assert.Equal(1, diff.ModifiedCount);
+        Assert.Equal(1, diff.RemovedCount);
+        Assert.Equal(2, diff.AddedCount);
+        Assert.Equal(4, diff.TotalChanges);
+        Assert.Equal(2, diff.ChangedPageCount);
+
+        var p1Changes = diff.Pages[0].Changes;
+        var mod = Assert.Single(p1Changes, c => c.ChangeType == "modified");
+        Assert.Contains("Net 30", mod.BaselineText);
+        Assert.Contains("Net 60", mod.RevisedText);
+        Assert.NotNull(mod.BaselineBBox);
+        Assert.NotNull(mod.RevisedBBox);
+
+        var rem = Assert.Single(p1Changes, c => c.ChangeType == "removed");
+        Assert.Contains("Liability Cap", rem.BaselineText);
+        Assert.NotNull(rem.BaselineBBox);
+
+        var p2Added = Assert.Single(diff.Pages[1].Changes, c => c.ChangeType == "added");
+        Assert.False(diff.Pages[1].ExistsInBaseline);
+        Assert.True(diff.Pages[1].ExistsInRevised);
+        Assert.Contains("Appendix A", p2Added.RevisedText);
+
+        // Verify via PdfDocumentStore + MCP tool pdf_compare_documents
+        var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(_tempRoot, "diff-hot.db"));
+        await hotEngine.InitializeAsync();
+        var pdfDir = Path.Combine(_tempRoot, "diff-pdfs");
+        Directory.CreateDirectory(pdfDir);
+        File.Copy(basePath, Path.Combine(pdfDir, "contract-v1.pdf"));
+        File.Copy(revPath, Path.Combine(pdfDir, "contract-v2.pdf"));
+
+        var pdfStore = new PdfDocumentStore(pdfDir, new PdfPigInspector(), hotEngine);
+        var storeDiff = await pdfStore.CompareDocumentsAsync("contract-v1", "contract-v2");
+        Assert.Equal(4, storeDiff.TotalChanges);
+    }
+
+    [Fact]
+    public void PdfLayoutVisionEngine_DetectsScannedImagePageAndClassifiesRegionsWithReadingOrder()
+    {
+        var nativePath = Path.Combine(_tempRoot, "layout-native.pdf");
+        CreateStructuredContractPdf(nativePath);
+
+        var scannedPath = Path.Combine(_tempRoot, "layout-scanned.pdf");
+        CreateScannedImagePdf(scannedPath);
+
+        var engine = new PdfLayoutVisionEngine();
+
+        var nativeRes = engine.Analyze("layout-native", nativePath);
+        Assert.Equal(1, nativeRes.TotalPages);
+        Assert.Equal(0, nativeRes.ScannedPageCount);
+        Assert.Single(nativeRes.Pages);
+        var nativePage = nativeRes.Pages[0];
+        Assert.False(nativePage.IsScannedOrImageHeavy);
+        Assert.Equal("text_extraction_sufficient", nativePage.RecommendedReadingMode);
+        Assert.Contains(nativePage.Regions, r => r.RegionType == "title");
+        Assert.Contains(nativePage.Regions, r => r.RegionType == "body");
+        Assert.Contains(nativePage.Regions, r => r.RegionType == "signature");
+        Assert.Equal(
+            Enumerable.Range(1, nativePage.Regions.Count).ToList(),
+            nativePage.Regions.Select(r => r.ReadingOrder).ToList());
+
+        var scannedRes = engine.Analyze("layout-scanned", scannedPath);
+        Assert.Equal(1, scannedRes.TotalPages);
+        Assert.Equal(1, scannedRes.ScannedPageCount);
+        Assert.True(scannedRes.VisualReadingRecommended);
+        Assert.Single(scannedRes.ScannedPageNumbers, 1);
+        var scannedPage = scannedRes.Pages[0];
+        Assert.True(scannedPage.IsScannedOrImageHeavy);
+        Assert.True(scannedPage.EmbeddedImageCount >= 1);
+        Assert.True(scannedPage.ImageCoverageRatio >= 0.5);
+        Assert.Equal("visual_ocr_preferred", scannedPage.RecommendedReadingMode);
+        Assert.True(scannedPage.VisualHints.PreferVisualInspection);
+        Assert.Equal(2.0, scannedPage.VisualHints.SuggestedScale);
+    }
+
+    [Fact]
+    public async Task PdfBatchFormEngine_FillsJsonAndCsvRecords_ValidatesRequiredAndSupportsFlattenWithCjk()
+    {
+        var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(_tempRoot, "batch-hot.db"));
+        await hotEngine.InitializeAsync();
+        var pdfDir = Path.Combine(_tempRoot, "batch-pdfs");
+        Directory.CreateDirectory(pdfDir);
+
+        var templateId = "nda-template";
+        var templatePath = Path.Combine(pdfDir, $"{templateId}.pdf");
+        CreateAcroFormPdf(templatePath, markApplicantRequired: true);
+
+        var store = new PdfDocumentStore(pdfDir, new PdfPigInspector(), hotEngine);
+        var inspected = await store.InspectFormsAsync(templateId);
+        Assert.Contains(inspected.Fields, f => f.Name == "ApplicantName" && f.Required);
+
+        // 1. Batch fill from CSV (non-flattened) with CJK + missing required warning + unmapped column
+        var csv = "ApplicantName,Approved,ExtraCol\n\"张伟 (Acme, Inc.)\",true,ignored1\n,false,ignored2\n";
+        var batchRes = await store.BatchFillFormsAsync(
+            "ws-batch",
+            "main",
+            templateId,
+            new PdfBatchFillFormsRequest(
+                CsvContent: csv,
+                OutputPrefix: "nda-out",
+                Flatten: false,
+                Author: "agent:test"));
+
+        Assert.Equal(2, batchRes.TotalRecords);
+        Assert.Equal(2, batchRes.SucceededCount);
+        Assert.Equal(0, batchRes.FailedCount);
+        Assert.False(batchRes.Flattened);
+        Assert.False(string.IsNullOrWhiteSpace(batchRes.HotCommitId));
+
+        var firstItem = batchRes.Items[0];
+        Assert.Equal("ok", firstItem.Status);
+        Assert.Equal(2, firstItem.AppliedFieldCount);
+        Assert.Contains("ExtraCol", firstItem.UnmappedColumns);
+        Assert.True(File.Exists(firstItem.OutputPath));
+
+        var writer = new PdfPhysicalWriter();
+        var filledFields = writer.InspectAcroForms(firstItem.OutputPath);
+        Assert.Equal("张伟 (Acme, Inc.)", filledFields.First(f => f.Name == "ApplicantName").Value);
+        Assert.Equal("true", filledFields.First(f => f.Name == "Approved").Value);
+
+        var secondItem = batchRes.Items[1];
+        Assert.Equal("completed_with_warnings", secondItem.Status);
+        Assert.Contains("ApplicantName", secondItem.MissingRequiredFields);
+
+        // 2. Batch fill from JSON with Flatten=true + CJK text (verifies StudioPdfFontResolver & /AcroForm removal)
+        var flatRes = await store.BatchFillFormsAsync(
+            "ws-batch",
+            "main",
+            templateId,
+            new PdfBatchFillFormsRequest(
+                Records:
+                [
+                    new Dictionary<string, string>
+                    {
+                        ["ApplicantName"] = "李明 / Alice",
+                        ["Approved"] = "true"
+                    }
+                ],
+                OutputPrefix: "nda-flat",
+                FileNameField: "ApplicantName",
+                Flatten: true,
+                Author: "agent:test"));
+
+        Assert.Equal(1, flatRes.SucceededCount);
+        Assert.True(flatRes.Flattened);
+        var flatPath = flatRes.Items[0].OutputPath;
+        Assert.True(File.Exists(flatPath));
+        Assert.Empty(writer.InspectAcroForms(flatPath));
+
+        using var flatDoc = PdfPigDocument.Open(flatPath);
+        Assert.Contains("Alice", flatDoc.GetPage(1).Text);
+    }
+
+    [Fact]
+    public async Task McpV3PdfTools_CompareLayoutAndBatchFill_ExecuteEndToEnd_AndSkillReferencesNewTools()
+    {
+        var pdfTools = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetToolsForKinds(["pdf"])
+            .Select(t => t!["name"]!.GetValue<string>())
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("pdf_compare_documents", pdfTools);
+        Assert.Contains("pdf_analyze_layout_and_vision", pdfTools);
+        Assert.Contains("pdf_batch_fill_forms", pdfTools);
+
+        var hotEngine = new SqliteHotSnapshotEngine(Path.Combine(_tempRoot, "v3-mcp-hot.db"));
+        await hotEngine.InitializeAsync();
+        var coldRepo = new NativeGitColdRepository(Path.Combine(_tempRoot, "v3-mcp-cold"));
+        var coldExporter = new ColdWorkbookExporter(Path.Combine(_tempRoot, "v3-mcp-cold"));
+        var pdfDir = Path.Combine(_tempRoot, "v3-mcp-pdf");
+        var pdfStore = new PdfDocumentStore(pdfDir, new PdfPigInspector(), hotEngine);
+        var wordStore = new WordDocumentStore(Path.Combine(_tempRoot, "v3-mcp-word"), new OpenXmlWordEngine(), hotEngine, coldRepo);
+        var pptStore = new PptDocumentStore(Path.Combine(_tempRoot, "v3-mcp-ppt"), new OpenXmlPptEngine(), hotEngine, coldRepo);
+        var catalog = new WorkspaceDocumentCatalog(
+            _tempRoot,
+            new OpenXmlUniverConverter(),
+            new WorkbookComplexityGuard(),
+            hotEngine,
+            coldRepo);
+
+        CreateMultiPagePdf(Path.Combine(pdfDir, "base-doc.pdf"), ["Clause 1: Amount 1000"]);
+        CreateMultiPagePdf(Path.Combine(pdfDir, "rev-doc.pdf"), ["Clause 1: Amount 2000"]);
+        CreateAcroFormPdf(Path.Combine(pdfDir, "tpl-form.pdf"), markApplicantRequired: true);
+
+        var executor = StudioHostMcpExtensions.CreateFullSuiteExecutor(
+            new WorkspaceStateRegistry("ws-v3", "base-doc"),
+            catalog,
+            hotEngine,
+            wordStore,
+            pdfStore,
+            pptStore,
+            coldExporter,
+            new CanvasRpcBridge(),
+            new CanvasCursorRegistry(),
+            new ApprovalGateService(),
+            new HttpContextAccessor());
+
+        var cmpRes = await executor.ExecuteToolDirectAsync("pdf_compare_documents", new JsonObject
+        {
+            ["workspace_id"] = "ws-v3",
+            ["branch_id"] = "main",
+            ["document_id"] = "base-doc",
+            ["revised_document_id"] = "rev-doc"
+        });
+        Assert.NotEqual(true, cmpRes.IsError);
+        Assert.Equal(1, cmpRes.StructuredContent?.GetProperty("totalChanges").GetInt32());
+
+        var layoutRes = await executor.ExecuteToolDirectAsync("pdf_analyze_layout_and_vision", new JsonObject
+        {
+            ["workspace_id"] = "ws-v3",
+            ["branch_id"] = "main",
+            ["document_id"] = "base-doc",
+            ["start_page"] = 1,
+            ["end_page"] = 1
+        });
+        Assert.NotEqual(true, layoutRes.IsError);
+        Assert.Equal(1, layoutRes.StructuredContent?.GetProperty("totalPages").GetInt32());
+
+        var batchRes = await executor.ExecuteToolDirectAsync("pdf_batch_fill_forms", new JsonObject
+        {
+            ["workspace_id"] = "ws-v3",
+            ["branch_id"] = "main",
+            ["document_id"] = "tpl-form",
+            ["records"] = new JsonArray
+            {
+                new JsonObject { ["ApplicantName"] = "Carol Chen", ["Approved"] = "true" }
+            },
+            ["flatten"] = true
+        });
+        Assert.NotEqual(true, batchRes.IsError);
+        Assert.Equal(1, batchRes.StructuredContent?.GetProperty("succeededCount").GetInt32());
+        Assert.True(batchRes.StructuredContent?.GetProperty("flattened").GetBoolean());
+
+        // Verify pdf-contract-review skill references all 3 new tools
+        var skillCatalog = new Studio.Core.Skills.SkillCatalogService(
+            Studio.Core.Skills.SkillCatalogService.ResolveDefaultBuiltinDir(),
+            Path.Combine(_tempRoot, "user-skills"),
+            Path.Combine(_tempRoot, "skills-state.json"));
+        var contractSkill = skillCatalog.LoadSkill("pdf-contract-review");
+        Assert.Contains("pdf_compare_documents", contractSkill.Metadata.RecommendedTools);
+        Assert.Contains("pdf_analyze_layout_and_vision", contractSkill.Metadata.RecommendedTools);
+        Assert.Contains("pdf_batch_fill_forms", contractSkill.Metadata.RecommendedTools);
+    }
+
+    private static void CreateMultiLinePdf(string path, IReadOnlyList<IReadOnlyList<string>> pagesLines)
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        foreach (var lines in pagesLines)
+        {
+            var page = builder.AddPage(PageSize.A4);
+            var y = 760.0;
+            foreach (var line in lines)
+            {
+                page.AddText(line, 11, new PdfPoint(56, y), font);
+                y -= 24;
+            }
+        }
+        File.WriteAllBytes(path, builder.Build());
+    }
+
+    private static void CreateStructuredContractPdf(string path)
+    {
+        var builder = new PdfDocumentBuilder();
+        var fontRegular = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var fontBold = builder.AddStandard14Font(Standard14Font.HelveticaBold);
+        var page = builder.AddPage(PageSize.A4);
+
+        page.AddText("Confidentiality & Services Agreement", 18, new PdfPoint(56, 760), fontBold);
+        page.AddText("Section 1: Both parties agree to keep proprietary specifications strictly confidential.", 10.5, new PdfPoint(56, 700), fontRegular);
+        page.AddText("Section 2: Delivery milestones shall be verified within 10 business days.", 10.5, new PdfPoint(56, 680), fontRegular);
+        page.AddText("Authorized Signatory / Signature: ______________________", 10.5, new PdfPoint(56, 180), fontRegular);
+
+        File.WriteAllBytes(path, builder.Build());
+    }
+
+    private static void CreateScannedImagePdf(string path)
+    {
+        using var doc = new SharpDocument();
+        var page = doc.AddPage();
+        page.Width = PdfSharp.Drawing.XUnit.FromPoint(595);
+        page.Height = PdfSharp.Drawing.XUnit.FromPoint(842);
+
+        // Embed a minimal valid 2x2 RGB JPEG image covering >75% of the page to simulate a scanned page
+        var bmpBytes = CreateMinimalBmpBytes(8, 8);
+        using var ms = new MemoryStream(bmpBytes, 0, bmpBytes.Length, writable: false, publiclyVisible: true);
+        using var ximg = PdfSharp.Drawing.XImage.FromStream(ms);
+        using var gfx = PdfSharp.Drawing.XGraphics.FromPdfPage(page);
+        gfx.DrawImage(ximg, 20, 20, 555, 800);
+
+        doc.Save(path);
+    }
+
+    private static byte[] CreateMinimalBmpBytes(int width, int height)
+    {
+        var rowStride = ((width * 3 + 3) / 4) * 4;
+        var pixelDataSize = rowStride * height;
+        var fileSize = 54 + pixelDataSize;
+        var bytes = new byte[fileSize];
+
+        // BITMAPFILEHEADER
+        bytes[0] = (byte)'B';
+        bytes[1] = (byte)'M';
+        BitConverter.GetBytes(fileSize).CopyTo(bytes, 2);
+        BitConverter.GetBytes(54).CopyTo(bytes, 10);
+
+        // BITMAPINFOHEADER
+        BitConverter.GetBytes(40).CopyTo(bytes, 14);
+        BitConverter.GetBytes(width).CopyTo(bytes, 18);
+        BitConverter.GetBytes(height).CopyTo(bytes, 22);
+        BitConverter.GetBytes((short)1).CopyTo(bytes, 26);
+        BitConverter.GetBytes((short)24).CopyTo(bytes, 28);
+        BitConverter.GetBytes(pixelDataSize).CopyTo(bytes, 34);
+
+        for (var i = 54; i < bytes.Length; i++)
+        {
+            bytes[i] = 240;
+        }
+        return bytes;
+    }
+
     private static void CreateMultiPagePdf(string path, IReadOnlyList<string> pageTexts)
     {
         var builder = new PdfDocumentBuilder();
@@ -392,7 +744,7 @@ public sealed class PdfDeepEngineTests : IDisposable
         File.WriteAllBytes(path, builder.Build());
     }
 
-    private static void CreateAcroFormPdf(string path)
+    private static void CreateAcroFormPdf(string path, bool markApplicantRequired = false)
     {
         using var doc = new SharpDocument();
         var page = doc.AddPage();
@@ -411,6 +763,10 @@ public sealed class PdfDeepEngineTests : IDisposable
         textField.Elements["/FT"] = new PdfName("/Tx");
         textField.Elements["/T"] = new PdfString("ApplicantName");
         textField.Elements["/V"] = new PdfString("");
+        if (markApplicantRequired)
+        {
+            textField.Elements["/Ff"] = new PdfInteger(2);
+        }
         textField.Elements["/Rect"] = new PdfArray(doc, new PdfReal(72), new PdfReal(700), new PdfReal(260), new PdfReal(722));
         textField.Elements["/P"] = page.Reference!;
         doc.Internals.AddObject(textField);

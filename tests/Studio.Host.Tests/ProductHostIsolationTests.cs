@@ -272,11 +272,11 @@ public sealed class ProductHostIsolationTests
             }
         }
 
-        var expectedAll48 = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetToolsForKinds(null)
+        var expectedAll51 = StudioHostMcpExtensions.CreateFullSuiteSchemaRegistry().GetToolsForKinds(null)
             .Select(t => t?["name"]?.GetValue<string>()!)
             .ToHashSet(StringComparer.Ordinal);
-        Assert.Equal(48, expectedAll48.Count);
-        Assert.Equal(expectedAll48, unionTools);
+        Assert.Equal(51, expectedAll51.Count);
+        Assert.Equal(expectedAll51, unionTools);
     }
 
     [Fact]

@@ -5,6 +5,27 @@ namespace Studio.Host.Endpoints;
 
 public sealed record PdfExportBakedHttpRequest(string DocumentId);
 
+public sealed record PdfCompareHttpRequest(
+    string BaselineDocumentId,
+    string RevisedDocumentId,
+    int? StartPage = null,
+    int? EndPage = null,
+    bool? IgnoreWhitespace = null,
+    bool? IgnoreCase = null);
+
+public sealed record PdfBatchFillFormsHttpRequest(
+    string WorkspaceId,
+    string BranchId,
+    string DocumentId,
+    IReadOnlyList<IReadOnlyDictionary<string, string>>? Records = null,
+    string? CsvContent = null,
+    IReadOnlyDictionary<string, string>? FieldMapping = null,
+    string? OutputPrefix = null,
+    string? FileNameField = null,
+    bool Flatten = false,
+    string? Author = null,
+    string? CommitMessage = null);
+
 public sealed record PdfManagePagesHttpRequest(
     string WorkspaceId,
     string BranchId,
@@ -149,6 +170,95 @@ public static class PdfDeepEndpoints
                 return Results.Ok(new { documentId = docId, result });
             }
             catch (Exception ex) when (ex is ArgumentException or FileNotFoundException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPost("/api/pdf/compare", async (
+            PdfCompareHttpRequest req,
+            PdfDocumentStore pdfStore,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(req.BaselineDocumentId) || string.IsNullOrWhiteSpace(req.RevisedDocumentId))
+                {
+                    return Results.BadRequest(new { error = "Both baselineDocumentId and revisedDocumentId are required." });
+                }
+
+                var result = await pdfStore.CompareDocumentsAsync(
+                    req.BaselineDocumentId.Trim(),
+                    req.RevisedDocumentId.Trim(),
+                    req.StartPage ?? 1,
+                    req.EndPage,
+                    req.IgnoreWhitespace ?? true,
+                    req.IgnoreCase ?? false,
+                    ct);
+                return Results.Ok(result);
+            }
+            catch (FileNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+            catch (Exception ex) when (ex is ArgumentException or ArgumentOutOfRangeException or InvalidDataException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapGet("/api/pdf/layout-analysis", async (
+            string? documentId,
+            int? startPage,
+            int? endPage,
+            bool? stripHiddenText,
+            PdfDocumentStore pdfStore,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var docId = string.IsNullOrWhiteSpace(documentId) ? "filing-q4-01" : documentId.Trim();
+                var result = await pdfStore.AnalyzeLayoutAndVisionAsync(
+                    docId,
+                    startPage ?? 1,
+                    endPage,
+                    stripHiddenText ?? true,
+                    ct);
+                return Results.Ok(result);
+            }
+            catch (Exception ex) when (ex is ArgumentException or FileNotFoundException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        app.MapPost("/api/pdf/forms/batch-fill", async (
+            PdfBatchFillFormsHttpRequest req,
+            PdfDocumentStore pdfStore,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var docId = string.IsNullOrWhiteSpace(req.DocumentId) ? "filing-q4-01" : req.DocumentId.Trim();
+                var wsId = string.IsNullOrWhiteSpace(req.WorkspaceId) ? "pdf-main" : req.WorkspaceId.Trim();
+                var brId = string.IsNullOrWhiteSpace(req.BranchId) ? "main" : req.BranchId.Trim();
+                var result = await pdfStore.BatchFillFormsAsync(
+                    wsId,
+                    brId,
+                    docId,
+                    new PdfBatchFillFormsRequest(
+                        Records: req.Records,
+                        CsvContent: req.CsvContent,
+                        FieldMapping: req.FieldMapping,
+                        OutputPrefix: req.OutputPrefix,
+                        FileNameField: req.FileNameField,
+                        Flatten: req.Flatten,
+                        Author: string.IsNullOrWhiteSpace(req.Author) ? "human:studio" : req.Author.Trim()),
+                    req.CommitMessage,
+                    ct);
+                return Results.Ok(result);
+            }
+            catch (Exception ex) when (ex is ArgumentException or FileNotFoundException or InvalidDataException)
             {
                 return Results.BadRequest(new { error = ex.Message });
             }

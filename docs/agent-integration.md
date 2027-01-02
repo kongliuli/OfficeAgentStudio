@@ -1,6 +1,6 @@
 # Office Agent Studio (`v2.1.0`) — 真实 Agent 接入与实战验收指南
 
-## 0. 四产品独立端点与工具总览（共 48 个 MCP 工具 / 13 套 Skills）
+## 0. 四产品独立端点与工具总览（共 51 个 MCP 工具 / 13 套 Skills）
 
 `OfficeAgentStudio` 面向 **4 款独立产品**（`ExcelAgent`、`WordAgent`、`PdfAgent`、`PptAgent`）提供严格隔离的 MCP 端点与 `--stdio` 代理，共享统一后端核心（`Studio.Core`）与前端核心（`Studio.Web.Core`）：
 
@@ -8,9 +8,9 @@
 | :--- | ---: | :--- | ---: | :--- |
 | **ExcelAgent** | `5181` | `/mcp/excel` | **16** | 4 共享 + 2 Skills + 10 Excel（含 `excel_write_table`、`excel_transform_range`、多光标聚焦） |
 | **WordAgent** | `5182` | `/mcp/word` | **17** | 4 共享 + 2 Skills + 11 Word（`WordDeepEngine`：`word_format_blocks`、`word_manage_table`、`word_manage_sections`、`word_insert_media`） |
-| **PdfAgent** | `5183` | `/mcp/pdf` | **16** | 4 共享 + 2 Skills + 10 PDF（PDFsharp 物理烘焙导出、页面管理/脱敏、AcroForm、XY-Cut 表格提取、视觉读页） |
+| **PdfAgent** | `5183` | `/mcp/pdf` | **19** | 4 共享 + 2 Skills + 13 PDF（PDFsharp 物理烘焙导出、页面管理/脱敏、多文档对比 `pdf_compare_documents`、扫描件版面分析与视觉读页 `pdf_analyze_layout_and_vision`、AcroForm 单份/批量自动填报 `pdf_batch_fill_forms`、XY-Cut 表格提取、视觉读页） |
 | **PptAgent** | `5184` | `/mcp/ppt` | **17** | 4 共享 + 2 Skills + 11 PPT（母版建页、形状/媒体管理、表格与原生 OOXML 图表） |
-| **Studio.Host**（当前 `main` 统一宿主） | `5180` | `/mcp` 与 `/mcp/{kind}` | **48** | 在四产品独立宿主合入前，提供全部 4 个隔离端点及全量兼容入口 `/mcp` |
+| **Studio.Host**（当前 `main` 统一宿主） | `5180` | `/mcp` 与 `/mcp/{kind}` | **51** | 在四产品独立宿主合入前，提供全部 4 个隔离端点及全量兼容入口 `/mcp` |
 
 > **端口说明**：下述示例使用 `<REPO_ROOT>` 表示本地仓库根目录（禁止写死个人盘符路径）。若运行当前 `main` 分支的 `Studio.Host`，将端口统一设为 `5180`；若运行已拆分的独立产品宿主，分别对应 `5181`（Excel）、`5182`（Word）、`5183`（PDF）、`5184`（PPT）。
 
@@ -155,9 +155,9 @@ Stdio 代理示例（以独立发布的 `WordAgent` 为例）：
    - 打开 `.docx`，确认 48px 极简顶栏、三栏工作台（大纲目录、正文纸面与页眉页脚/字数徽章、审阅批注栏）、快捷排版栏与 Markdown 预览弹窗正常。
    - 调用 `word_inspect_outline` → `word_propose_edit` → `word_format_blocks` → `word_manage_table` → `word_manage_sections`（页眉页脚/页面设置/批注回复删除/Markdown 导出）→ `word_insert_media`；执行 `delete_table` 或 `delete_blocks` 触发 SEP-2322 审批。
    - 在右侧 LayerFS 版本图谱对比语义 Diff 并一键回滚冷轨 `.docx`。
-4. **PDF 财报阅读、物理写回与脱敏（`PdfAgent` / `/mcp/pdf`，16 工具）**：
-   - 打开 `.pdf`，确认懒渲染、可选中文本层与书签大纲。
-   - 调用 `pdf_inspect_structure` → `pdf_read_pages` / `pdf_extract_tables` → `pdf_annotate_and_highlight`，以及 `pdf_inspect_forms`、`pdf_export_baked`、`pdf_manage_pages`（`redact` / 覆写触发 SEP-2322 审批）。
+4. **PDF 财报/合同审阅、多文档对比、扫描件视觉读页与批量填报（`PdfAgent` / `/mcp/pdf`，19 工具）**：
+   - 打开 `.pdf`，确认懒渲染、可选中文本层、书签大纲、对比审阅抽屉、版面/视觉读页抽屉与 AcroForm 单份/批量填报抽屉。
+   - 调用 `pdf_inspect_structure` → `pdf_analyze_layout_and_vision`（扫描件识别与版面区块）→ `pdf_read_pages` / `pdf_render_page_image` / `pdf_extract_tables` → `pdf_compare_documents`（多版本差异对比）→ `pdf_annotate_and_highlight`，以及 `pdf_inspect_forms`、`pdf_batch_fill_forms`（JSON/CSV 批量填报与扁平化）、`pdf_export_baked`、`pdf_manage_pages`（`redact` / 覆写触发 SEP-2322 审批）。
 5. **PPT 深度编辑与原生图表（`PptAgent` / `/mcp/ppt`，17 工具）**：
    - 打开 `.pptx`，调用 `ppt_create_slide`、`ppt_manage_shapes`、`ppt_manage_media`、`ppt_manage_tables_and_charts`，验证样式继承、递归 `GroupShape` 编辑与原生 OOXML 图表写入；删除形状或 `clear_all` 触发 SEP-2322 审批。
 

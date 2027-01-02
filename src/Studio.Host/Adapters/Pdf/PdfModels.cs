@@ -171,7 +171,8 @@ public sealed record PdfFormFieldInfo(
     IReadOnlyList<string> Options,
     int PageNumber,
     NormalizedBBox? BBox,
-    bool ReadOnly);
+    bool ReadOnly,
+    bool Required = false);
 
 public sealed record PdfInspectFormsResult(
     string DocumentId,
@@ -200,3 +201,118 @@ public sealed record PdfRenderPageImageResult(
     int? WidthPx,
     int? HeightPx,
     string? FallbackHint);
+
+public sealed record PdfDiffItem(
+    string DiffId,
+    int PageNumber,
+    string ChangeType,
+    string? BaselineText,
+    string? RevisedText,
+    NormalizedBBox? BaselineBBox,
+    NormalizedBBox? RevisedBBox,
+    double Similarity,
+    string Summary);
+
+public sealed record PdfPageDiffSummary(
+    int PageNumber,
+    bool ExistsInBaseline,
+    bool ExistsInRevised,
+    int AddedCount,
+    int RemovedCount,
+    int ModifiedCount,
+    IReadOnlyList<PdfDiffItem> Changes);
+
+public sealed record PdfCompareResult(
+    string BaselineDocumentId,
+    string RevisedDocumentId,
+    int BaselinePageCount,
+    int RevisedPageCount,
+    int StartPage,
+    int EndPage,
+    int TotalChanges,
+    int AddedCount,
+    int RemovedCount,
+    int ModifiedCount,
+    int ChangedPageCount,
+    int UnchangedPageCount,
+    string SummaryText,
+    IReadOnlyList<PdfPageDiffSummary> Pages,
+    string UntrustedContentNotice);
+
+public sealed record PdfLayoutRegion(
+    string RegionId,
+    int PageNumber,
+    int ReadingOrder,
+    string RegionType,
+    NormalizedBBox BBox,
+    string TextPreview,
+    double Confidence,
+    double? AvgFontSizePt = null);
+
+public sealed record PdfPageVisualHints(
+    double SuggestedScale,
+    double SuggestedContrast,
+    bool PreferVisualInspection,
+    IReadOnlyList<NormalizedBBox> FocusCropRegions);
+
+public sealed record PdfPageLayoutAnalysis(
+    int PageNumber,
+    double WidthPt,
+    double HeightPt,
+    int ExtractableCharCount,
+    int WordCount,
+    double TextDensity,
+    int EmbeddedImageCount,
+    double ImageCoverageRatio,
+    bool IsScannedOrImageHeavy,
+    double ScanConfidence,
+    string RecommendedReadingMode,
+    bool IsMultiColumn,
+    int TableCount,
+    IReadOnlyList<PdfLayoutRegion> Regions,
+    PdfPageVisualHints VisualHints);
+
+public sealed record PdfLayoutVisionResult(
+    string DocumentId,
+    int TotalPages,
+    int StartPage,
+    int EndPage,
+    int ScannedPageCount,
+    IReadOnlyList<int> ScannedPageNumbers,
+    bool VisualReadingRecommended,
+    string Summary,
+    IReadOnlyList<PdfPageLayoutAnalysis> Pages,
+    string UntrustedContentNotice);
+
+public sealed record PdfBatchFillFormsRequest(
+    IReadOnlyList<IReadOnlyDictionary<string, string>>? Records = null,
+    string? CsvContent = null,
+    IReadOnlyDictionary<string, string>? FieldMapping = null,
+    string? OutputPrefix = null,
+    string? FileNameField = null,
+    bool Flatten = false,
+    string Author = "agent:mcp");
+
+public sealed record PdfBatchFillRecordResult(
+    int RecordIndex,
+    string OutputDocumentId,
+    string OutputPath,
+    string DownloadUrl,
+    int AppliedFieldCount,
+    string Status,
+    IReadOnlyList<string> MissingRequiredFields,
+    IReadOnlyList<string> UnmappedColumns,
+    IReadOnlyList<string> SkippedReadOnlyFields,
+    IReadOnlyList<string> Warnings,
+    string? Error = null);
+
+public sealed record PdfBatchFillFormsResult(
+    string TemplateDocumentId,
+    int TotalRecords,
+    int SucceededCount,
+    int FailedCount,
+    bool Flattened,
+    IReadOnlyList<PdfFormFieldInfo> DetectedFields,
+    IReadOnlyDictionary<string, string> EffectiveFieldMapping,
+    IReadOnlyList<PdfBatchFillRecordResult> Items,
+    string? HotCommitId);

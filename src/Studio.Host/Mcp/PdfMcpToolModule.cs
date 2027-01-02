@@ -9,7 +9,7 @@ using Studio.Host.Adapters.Pdf;
 namespace Studio.Host.Mcp;
 
 /// <summary>
-/// PDF MCP tool module providing all 10 PDF tools (6 base + 4 deep PDF tools) for the <c>/mcp/pdf</c> suite.
+/// PDF MCP tool module providing all 13 PDF tools (6 base + 7 deep PDF tools) for the <c>/mcp/pdf</c> suite.
 /// </summary>
 public sealed class PdfMcpToolModule : IMcpToolModule
 {
@@ -26,7 +26,10 @@ public sealed class PdfMcpToolModule : IMcpToolModule
         "pdf_export_baked",
         "pdf_manage_pages",
         "pdf_inspect_forms",
-        "pdf_render_page_image"
+        "pdf_render_page_image",
+        "pdf_compare_documents",
+        "pdf_analyze_layout_and_vision",
+        "pdf_batch_fill_forms"
     };
 
     private readonly PdfDocumentStore _pdfStore;
@@ -253,6 +256,140 @@ public sealed class PdfMcpToolModule : IMcpToolModule
                         HeightPx: null,
                         FallbackHint: "Open the PDF in Studio browser UI or use pdf_read_pages / pdf_extract_tables instead."));
                 }
+            }
+
+            case "pdf_compare_documents":
+            {
+                var baselineDocId = McpToolResultHelper.GetOptionalString(args, "baseline_document_id", documentId);
+                var revisedDocId = McpToolResultHelper.GetRequiredString(args, "revised_document_id");
+                var startPage = args.TryGetProperty("start_page", out var sp) && sp.TryGetInt32(out var spv) ? spv : 1;
+                int? endPage = args.TryGetProperty("end_page", out var ep) && ep.TryGetInt32(out var epv) ? epv : null;
+                var ignoreWs = !args.TryGetProperty("ignore_whitespace", out var iw) || iw.ValueKind != JsonValueKind.False;
+                var ignoreCase = args.TryGetProperty("ignore_case", out var ic) && ic.ValueKind == JsonValueKind.True;
+
+                var diff = await _pdfStore.CompareDocumentsAsync(
+                    baselineDocId,
+                    revisedDocId,
+                    startPage,
+                    endPage,
+                    ignoreWs,
+                    ignoreCase,
+                    ct);
+
+                var firstChangedPage = diff.Pages.FirstOrDefault(p => p.Changes.Count > 0);
+                if (firstChangedPage is not null)
+                {
+                    var boxes = firstChangedPage.Changes
+                        .Select(c => c.BaselineBBox ?? c.RevisedBBox)
+                        .Where(b => b is not null)
+                        .Take(12)
+                        .ToList();
+                    await _bridge.TryPushEventAsync(
+                        workspaceId,
+                        "pdf_focus_highlight",
+                        new
+                        {
+                            documentId = baselineDocId,
+                            pageNumber = firstChangedPage.PageNumber,
+                            bboxes = boxes,
+                            statusLabel = $"Compared {baselineDocId} vs {revisedDocId}: {diff.TotalChanges} diff(s)"
+                        },
+                        ct);
+                }
+
+                return McpToolResultHelper.OkResult(diff);
+            }
+
+            case "pdf_analyze_layout_and_vision":
+            {
+                var startPage = args.TryGetProperty("start_page", out var sp) && sp.TryGetInt32(out var spv) ? spv : 1;
+                int? endPage = args.TryGetProperty("end_page", out var ep) && ep.TryGetInt32(out var epv) ? epv : null;
+                var stripHidden = !args.TryGetProperty("strip_hidden_text", out var sh) || sh.ValueKind != JsonValueKind.False;
+
+                var analysis = await _pdfStore.AnalyzeLayoutAndVisionAsync(documentId, startPage, endPage, stripHidden, ct);
+                if (analysis.Pages.Count > 0)
+                {
+                    var firstPage = analysis.Pages[0];
+                    var boxes = firstPage.Regions.Take(12).Select(r => r.BBox).ToList();
+                    await _bridge.TryPushEventAsync(
+                        workspaceId,
+                        "pdf_focus_highlight",
+                        new
+                        {
+                            documentId,
+                            pageNumber = firstPage.PageNumber,
+                            bboxes = boxes,
+                            statusLabel = firstPage.IsScannedOrImageHeavy
+                                ? $"Scanned page {firstPage.PageNumber} detected ({firstPage.Regions.Count} regions)"
+                                : $"Analyzed page {firstPage.PageNumber} layout ({firstPage.Regions.Count} regions)"
+                        },
+                        ct);
+                }
+
+                return McpToolResultHelper.OkResult(analysis);
+            }
+
+            case "pdf_batch_fill_forms":
+            {
+                List<IReadOnlyDictionary<string, string>>? records = null;
+                if (args.TryGetProperty("records", out var recProp) && recProp.ValueKind == JsonValueKind.Array)
+                {
+                    records = [];
+                    foreach (var item in recProp.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+                        foreach (var prop in item.EnumerateObject())
+                        {
+                            dict[prop.Name] = prop.Value.ValueKind switch
+                            {
+                                JsonValueKind.String => prop.Value.GetString() ?? string.Empty,
+                                JsonValueKind.Null or JsonValueKind.Undefined => string.Empty,
+                                _ => prop.Value.GetRawText()
+                            };
+                        }
+                        records.Add(dict);
+                    }
+                }
+
+                var csvContent = McpToolResultHelper.GetNullableString(args, "csv_content");
+                Dictionary<string, string>? fieldMapping = null;
+                if (args.TryGetProperty("field_mapping", out var mapProp) && mapProp.ValueKind == JsonValueKind.Object)
+                {
+                    fieldMapping = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var prop in mapProp.EnumerateObject())
+                    {
+                        if (prop.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                        {
+                            fieldMapping[prop.Name] = prop.Value.GetString()!.Trim();
+                        }
+                    }
+                }
+
+                var outputPrefix = McpToolResultHelper.GetNullableString(args, "output_prefix");
+                var fileNameField = McpToolResultHelper.GetNullableString(args, "filename_field");
+                var flatten = args.TryGetProperty("flatten", out var flProp) && flProp.ValueKind == JsonValueKind.True;
+                var author = McpToolResultHelper.GetOptionalString(args, "author", "agent:mcp");
+                var commitMessage = McpToolResultHelper.GetNullableString(args, "commit_message");
+
+                var batchReq = new PdfBatchFillFormsRequest(
+                    Records: records,
+                    CsvContent: csvContent,
+                    FieldMapping: fieldMapping,
+                    OutputPrefix: outputPrefix,
+                    FileNameField: fileNameField,
+                    Flatten: flatten,
+                    Author: author);
+
+                var batchResult = await _pdfStore.BatchFillFormsAsync(
+                    workspaceId,
+                    branchId,
+                    documentId,
+                    batchReq,
+                    commitMessage,
+                    ct);
+
+                return McpToolResultHelper.OkResult(batchResult);
             }
 
             default:
@@ -714,6 +851,97 @@ public sealed class PdfMcpToolModule : IMcpToolModule
               "required": ["x0", "y0", "x1", "y1"],
               "additionalProperties": false
             }
+          },
+          "required": ["workspace_id", "branch_id", "document_id"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "pdf_compare_documents",
+        "title": "Compare Two PDF Documents (Diff Highlight & Summary)",
+        "description": "Compare a baseline PDF against a revised PDF page-by-page, returning added/removed/modified change statistics, structured diff summaries, and normalized [x0, y0, x1, y1] bounding boxes for canvas highlight positioning.",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspace_id": { "type": "string", "minLength": 1 },
+            "branch_id": { "type": "string", "minLength": 1 },
+            "document_id": { "type": "string", "minLength": 1 },
+            "baseline_document_id": { "type": "string", "minLength": 1, "description": "Optional baseline PDF document ID; defaults to document_id." },
+            "revised_document_id": { "type": "string", "minLength": 1, "description": "Revised PDF document ID to compare against the baseline." },
+            "start_page": { "type": "integer", "minimum": 1, "default": 1 },
+            "end_page": { "type": "integer", "minimum": 1 },
+            "ignore_whitespace": { "type": "boolean", "default": true },
+            "ignore_case": { "type": "boolean", "default": false }
+          },
+          "required": ["workspace_id", "branch_id", "document_id", "revised_document_id"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "pdf_analyze_layout_and_vision",
+        "title": "Analyze Scanned Pages, Layout Regions & Visual Reading Hints",
+        "description": "Detect scanned or image-heavy PDF pages (text density, embedded image coverage, scan confidence), segment page layout regions (title, body, table, image, stamp, signature, header_footer) with XY-Cut reading order, and return visual reading enhancement hints and crop regions for multimodal models.",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspace_id": { "type": "string", "minLength": 1 },
+            "branch_id": { "type": "string", "minLength": 1 },
+            "document_id": { "type": "string", "minLength": 1 },
+            "start_page": { "type": "integer", "minimum": 1, "default": 1 },
+            "end_page": { "type": "integer", "minimum": 1 },
+            "strip_hidden_text": { "type": "boolean", "default": true }
+          },
+          "required": ["workspace_id", "branch_id", "document_id"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "pdf_batch_fill_forms",
+        "title": "Batch Auto-Fill PDF AcroForm Template",
+        "description": "Batch fill an AcroForm PDF template from JSON record arrays or CSV text, supporting automatic/explicit field mapping, required/readonly/option validation reporting, CJK font rendering, and optional form flattening.",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspace_id": { "type": "string", "minLength": 1 },
+            "branch_id": { "type": "string", "minLength": 1 },
+            "document_id": { "type": "string", "minLength": 1 },
+            "records": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+              },
+              "description": "Array of key-value record objects to fill into separate output PDFs."
+            },
+            "csv_content": { "type": "string", "description": "Optional RFC-4180 CSV text with header row and one record per line." },
+            "field_mapping": {
+              "type": "object",
+              "additionalProperties": { "type": "string" },
+              "description": "Optional mapping from input column names to AcroForm field names."
+            },
+            "output_prefix": { "type": "string", "maxLength": 80 },
+            "filename_field": { "type": "string", "maxLength": 80 },
+            "flatten": { "type": "boolean", "default": false },
+            "author": { "type": "string", "default": "agent:mcp" },
+            "commit_message": { "type": "string", "maxLength": 200 }
           },
           "required": ["workspace_id", "branch_id", "document_id"],
           "additionalProperties": false
