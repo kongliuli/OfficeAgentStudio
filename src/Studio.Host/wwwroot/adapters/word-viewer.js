@@ -73,6 +73,8 @@ function renderBlocksWithTables(blocks, viewMode, selectedBlockId) {
   const htmlParts = [];
   let i = 0;
   let decimalCounter = 0;
+  let tableCount = 0;
+  let firstTableId = '';
 
   while (i < blocks.length) {
     const block = blocks[i];
@@ -80,7 +82,9 @@ function renderBlocksWithTables(blocks, viewMode, selectedBlockId) {
 
     if (parsed) {
       decimalCounter = 0;
+      tableCount += 1;
       const tableKey = parsed.tableKey;
+      if (!firstTableId) firstTableId = tableKey;
       const rowsMap = new Map();
       let maxCol = 1;
 
@@ -106,18 +110,19 @@ function renderBlocksWithTables(blocks, viewMode, selectedBlockId) {
             cells.push('<td></td>');
           } else {
             const firstId = cellBlocks[0].blockId;
+            const selectedCls = firstId === selectedBlockId ? ' is-selected' : '';
             const inner = cellBlocks
               .map((cb) => (cb.segments ?? []).map((s) => renderSegment(s, viewMode)).join('') || '&nbsp;')
               .join('<br/>');
             cells.push(
-              `<td data-block-id="${escapeHtml(firstId)}"><span class="word-cell-tag">${escapeHtml(firstId)}</span>${inner}</td>`
+              `<td class="${selectedCls.trim()}" data-block-id="${escapeHtml(firstId)}" data-table-id="${escapeHtml(tableKey)}"><span class="word-cell-tag">${escapeHtml(firstId)}</span>${inner}</td>`
             );
           }
         }
         return `<tr>${cells.join('')}</tr>`;
       }).join('');
 
-      htmlParts.push(`<div class="word-table-wrap"><table class="word-table">${rowsHtml}</table></div>`);
+      htmlParts.push(`<div class="word-table-wrap" data-table-id="${escapeHtml(tableKey)}"><table class="word-table">${rowsHtml}</table></div>`);
       continue;
     }
 
@@ -154,20 +159,50 @@ function renderBlocksWithTables(blocks, viewMode, selectedBlockId) {
     i++;
   }
 
-  return htmlParts.join('');
+  return { html: htmlParts.join(''), tableCount, firstTableId };
 }
 
 export class WordRevisionViewer {
-  constructor({ container, workspaceId, branchId, documentId, onTrace, onMutated }) {
+  constructor({
+    container = null,
+    outlineContainer = null,
+    paperContainer = null,
+    reviewContainer = null,
+    statsContainer = null,
+    workspaceId,
+    branchId,
+    documentId,
+    onTrace,
+    onMutated,
+    onStateChange,
+    onRequestProposeEdit,
+    onRequestPageSetup,
+    onRequestInsertMedia,
+    onToast
+  }) {
     this.container = container;
+    this.outlineContainer = outlineContainer;
+    this.paperContainer = paperContainer;
+    this.reviewContainer = reviewContainer;
+    this.statsContainer = statsContainer;
+    this.isSplitLayout = Boolean(paperContainer);
+
     this.workspaceId = workspaceId;
-    this.branchId = branchId;
+    this.branchId = branchId || 'main';
     this.documentId = documentId;
     this.onTrace = onTrace ?? (() => {});
     this.onMutated = onMutated ?? (() => {});
+    this.onStateChange = onStateChange ?? (() => {});
+    this.onRequestProposeEdit = onRequestProposeEdit ?? null;
+    this.onRequestPageSetup = onRequestPageSetup ?? null;
+    this.onRequestInsertMedia = onRequestInsertMedia ?? null;
+    this.onToast = onToast ?? (() => {});
+
     this.projection = null;
     this.viewMode = 'revisions'; // 'revisions' | 'final' | 'original'
     this.selectedBlockId = '';
+    this.firstTableId = '';
+    this.tableCount = 0;
     this.markdownPreview = null;
   }
 
@@ -177,14 +212,69 @@ export class WordRevisionViewer {
     this.markdownPreview = null;
   }
 
+  setBranch(branchId) {
+    this.branchId = branchId || 'main';
+  }
+
+  setViewMode(mode) {
+    if (!['revisions', 'final', 'original'].includes(mode)) return;
+    if (mode !== this.viewMode) {
+      this.viewMode = mode;
+      if (this.projection) this.render(this.projection);
+    }
+  }
+
+  getSelectedBlock() {
+    if (!this.selectedBlockId || !this.projection) return null;
+    return (this.projection.blocks ?? []).find((b) => b.blockId === this.selectedBlockId) ?? null;
+  }
+
+  getActiveTableId() {
+    if (this.selectedBlockId) {
+      const parsed = parseTableCellId(this.selectedBlockId);
+      if (parsed) return parsed.tableKey;
+    }
+    return this.firstTableId || '';
+  }
+
+  jumpToBlock(blockId) {
+    if (!blockId) return false;
+    const root = this.paperContainer || this.container;
+    if (!root) return false;
+    this.selectedBlockId = blockId;
+    if (this.projection) this.render(this.projection);
+    const target = root.querySelector(`[data-block-id="${CSS.escape(blockId)}"]`);
+    if (!target) return false;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.classList.add('word-block-pulse');
+    setTimeout(() => target.classList.remove('word-block-pulse'), 1400);
+    return true;
+  }
+
+  async openMarkdownPreview() {
+    const qs = new URLSearchParams({ documentId: this.documentId });
+    const res = await fetch(`/api/word/markdown?${qs}`);
+    if (!res.ok) {
+      this.onTrace('word.markdown.err', { status: res.status });
+      return;
+    }
+    const payload = await res.json();
+    this.markdownPreview = payload.markdown ?? '';
+    if (this.projection) this.render(this.projection);
+  }
+
   async load() {
     const qs = new URLSearchParams({
       workspaceId: this.workspaceId,
-      documentId: this.documentId
+      documentId: this.documentId,
+      branchId: this.branchId || 'main'
     });
     const res = await fetch(`/api/word/projection?${qs}`);
+    const errHost = this.paperContainer || this.container;
     if (!res.ok) {
-      this.container.innerHTML = `<div class="word-empty">${escapeHtml(t('word.loadError', { status: res.status }))}</div>`;
+      if (errHost) {
+        errHost.innerHTML = `<div class="word-empty">${escapeHtml(t('word.loadError', { status: res.status }))}</div>`;
+      }
       return;
     }
 
@@ -214,7 +304,9 @@ export class WordRevisionViewer {
           return `<button type="button" class="word-outline-item lvl-${lvl}${active}" data-jump-block="${escapeHtml(h.blockId)}" title="${escapeHtml(h.plainText)}">${escapeHtml(h.plainText || h.blockId)}</button>`;
         }).join('');
 
-    const docHtml = renderBlocksWithTables(blocks, this.viewMode, this.selectedBlockId);
+    const { html: docHtml, tableCount, firstTableId } = renderBlocksWithTables(blocks, this.viewMode, this.selectedBlockId);
+    this.tableCount = tableCount;
+    this.firstTableId = firstTableId;
 
     const headerStripHtml = hf?.headerText
       ? `<div class="word-hf-strip"><span>${escapeHtml(hf.headerText)}</span><span>${escapeHtml(pageSetup?.pageSize ?? '')}</span></div>`
@@ -224,7 +316,7 @@ export class WordRevisionViewer {
       : '';
 
     const metaParts = [];
-    if (pageSetup?.pageSize) metaParts.push(`${pageSetup.pageSize} ${pageSetup.orientation === 'landscape' ? 'Landscape' : 'Portrait'}`);
+    if (pageSetup?.pageSize) metaParts.push(`${pageSetup.pageSize} ${pageSetup.orientation === 'landscape' ? t('word.pageSetup.landscape') : t('word.pageSetup.portrait')}`);
     if (typeof props?.wordCount === 'number') metaParts.push(t('word.toolbar.words', { count: props.wordCount }));
     const metaChipHtml = metaParts.length > 0
       ? `<span class="word-meta-chip">${escapeHtml(metaParts.join(' · '))}</span>`
@@ -240,7 +332,8 @@ export class WordRevisionViewer {
             <div class="rev-card" data-rev-id="${escapeHtml(rev.revisionId)}">
               <div class="rev-card-head">
                 <span class="${badgeClass}">${escapeHtml(badgeText)} #${escapeHtml(rev.revisionId)}</span>
-                <span class="word-muted">${escapeHtml(rev.blockId)} · ${escapeHtml(rev.author || 'unknown')}</span>
+                <button type="button" class="word-jump-chip" data-jump-block="${escapeHtml(rev.blockId)}">${escapeHtml(rev.blockId)}</button>
+                <span class="word-muted">${escapeHtml(rev.author || 'unknown')}</span>
               </div>
               <div class="rev-card-text">${escapeHtml(rev.text)}</div>
               <div class="rev-card-actions">
@@ -257,7 +350,8 @@ export class WordRevisionViewer {
           <div class="rev-card">
             <div class="rev-card-head">
               <span class="rev-badge-comment">${escapeHtml(t('word.review.comment'))} #${escapeHtml(c.commentId)}</span>
-              <span class="word-muted">${escapeHtml(c.blockId)} · ${escapeHtml(c.author || 'unknown')}</span>
+              <button type="button" class="word-jump-chip" data-jump-block="${escapeHtml(c.blockId)}">${escapeHtml(c.blockId)}</button>
+              <span class="word-muted">${escapeHtml(c.author || 'unknown')}</span>
             </div>
             <div class="rev-card-text">${escapeHtml(c.text)}</div>
             <div class="word-comment-actions">
@@ -268,9 +362,39 @@ export class WordRevisionViewer {
         `).join('');
 
     const hasSelection = Boolean(this.selectedBlockId);
+    const hasTable = Boolean(this.getActiveTableId());
     const qbLabel = hasSelection
       ? t('word.quickbar.selected', { id: this.selectedBlockId })
       : t('word.quickbar.hint');
+
+    const quickbarHtml = `
+      <div class="word-quickbar">
+        <span class="word-quickbar-label">${escapeHtml(qbLabel)}</span>
+        <button type="button" class="word-qb-btn" data-qb-style="Heading1" ${hasSelection ? '' : 'disabled'}>H1</button>
+        <button type="button" class="word-qb-btn" data-qb-style="Heading2" ${hasSelection ? '' : 'disabled'}>H2</button>
+        <button type="button" class="word-qb-btn" data-qb-style="Heading3" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.h3'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-style="Normal" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.body'))}</button>
+        <span class="word-qb-sep"></span>
+        <button type="button" class="word-qb-btn" data-qb-bold="1" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.bold'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-italic="1" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.italic'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-underline="1" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.underline'))}</button>
+        <span class="word-qb-sep"></span>
+        <button type="button" class="word-qb-btn" data-qb-align="left" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.alignLeft'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-align="center" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.alignCenter'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-align="right" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.alignRight'))}</button>
+        <span class="word-qb-sep"></span>
+        <button type="button" class="word-qb-btn" data-qb-list="bullet" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.bullet'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-list="decimal" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.decimal'))}</button>
+        <span class="word-qb-sep"></span>
+        <button type="button" class="word-qb-btn" data-qb-propose="1" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.proposeEdit'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-comment="1" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.comment'))}</button>
+        <span class="word-qb-sep"></span>
+        <button type="button" class="word-qb-btn" data-qb-table-row="1" ${hasTable ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.tableAddRow'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-table-style="1" ${hasTable ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.tableStyle'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-page-setup="1">${escapeHtml(t('word.quickbar.pageSetup'))}</button>
+        <button type="button" class="word-qb-btn" data-qb-media="1">${escapeHtml(t('word.quickbar.insertImage'))}</button>
+      </div>
+    `;
 
     const mdModalHtml = this.markdownPreview !== null
       ? `
@@ -289,85 +413,136 @@ export class WordRevisionViewer {
       `
       : '';
 
-    this.container.innerHTML = `
-      <div class="word-shell">
-        <div class="word-toolbar">
-          <div>
-            <strong>${escapeHtml(t('word.toolbar.title'))}</strong>
-            <span class="word-muted"> · <code>${escapeHtml(this.documentId)}.docx</code> · ${escapeHtml(t('word.toolbar.revisions', { count: revisions.length }))} · ${escapeHtml(t('word.toolbar.comments', { count: comments.length }))}</span>
-            ${metaChipHtml}
+    if (this.isSplitLayout) {
+      if (this.outlineContainer) {
+        this.outlineContainer.innerHTML = outlineHtml;
+      }
+      if (this.statsContainer) {
+        const paraCount = blocks.filter((b) => b.kind !== 'table_cell').length;
+        const wordCount = typeof props?.wordCount === 'number'
+          ? props.wordCount
+          : blocks.reduce((acc, b) => acc + String(b.plainText || '').trim().split(/\s+/).filter(Boolean).length, 0);
+        this.statsContainer.textContent = t('word.outline.stats', {
+          words: wordCount,
+          paras: paraCount,
+          tables: tableCount
+        });
+      }
+      if (this.paperContainer) {
+        this.paperContainer.innerHTML = `
+          ${quickbarHtml}
+          <div class="word-paper-scroll">
+            <article class="word-paper word-paper-sheet">
+              <div class="word-paper-meta-row">
+                <span class="word-muted"><code>${escapeHtml(this.documentId)}.docx</code></span>
+                ${metaChipHtml}
+              </div>
+              ${headerStripHtml}
+              ${docHtml || `<div class="word-muted">${escapeHtml(t('word.empty'))}</div>`}
+              ${footerStripHtml}
+            </article>
           </div>
-          <div class="word-toolbar-actions">
-            <div class="word-view-tabs">
-              <button type="button" class="word-view-btn${this.viewMode === 'revisions' ? ' active' : ''}" data-view-mode="revisions">${escapeHtml(t('word.toolbar.mode.revisions'))}</button>
-              <button type="button" class="word-view-btn${this.viewMode === 'final' ? ' active' : ''}" data-view-mode="final">${escapeHtml(t('word.toolbar.mode.final'))}</button>
-              <button type="button" class="word-view-btn${this.viewMode === 'original' ? ' active' : ''}" data-view-mode="original">${escapeHtml(t('word.toolbar.mode.original'))}</button>
-            </div>
+          ${mdModalHtml}
+        `;
+      }
+      if (this.reviewContainer) {
+        this.reviewContainer.innerHTML = `
+          <div class="word-review-bulk-bar">
             <button type="button" class="btn-rev-accept" data-bulk="accept" ${revisions.length === 0 ? 'disabled' : ''}>${escapeHtml(t('word.toolbar.acceptAll'))}</button>
             <button type="button" class="btn-rev-reject" data-bulk="reject" ${revisions.length === 0 ? 'disabled' : ''}>${escapeHtml(t('word.toolbar.rejectAll'))}</button>
-            <button type="button" class="word-qb-btn" data-export-md="1">${escapeHtml(t('word.toolbar.markdown'))}</button>
-            <a class="btn-word-link" href="/api/word/export?documentId=${encodeURIComponent(this.documentId)}" target="_blank" rel="noopener">${escapeHtml(t('word.toolbar.export'))}</a>
           </div>
+          <div class="word-section-title">${escapeHtml(t('word.review.revisionsTitle', { count: revisions.length }))}</div>
+          <div class="word-card-stack">${revHtml}</div>
+          <div class="word-section-title" style="margin-top:14px;">${escapeHtml(t('word.review.commentsTitle', { count: comments.length }))}</div>
+          <div class="word-card-stack">${commentHtml}</div>
+        `;
+      }
+    } else if (this.container) {
+      this.container.innerHTML = `
+        <div class="word-shell">
+          <div class="word-toolbar">
+            <div>
+              <strong>${escapeHtml(t('word.toolbar.title'))}</strong>
+              <span class="word-muted"> · <code>${escapeHtml(this.documentId)}.docx</code> · ${escapeHtml(t('word.toolbar.revisions', { count: revisions.length }))} · ${escapeHtml(t('word.toolbar.comments', { count: comments.length }))}</span>
+              ${metaChipHtml}
+            </div>
+            <div class="word-toolbar-actions">
+              <div class="word-view-tabs">
+                <button type="button" class="word-view-btn${this.viewMode === 'revisions' ? ' active' : ''}" data-view-mode="revisions">${escapeHtml(t('word.toolbar.mode.revisions'))}</button>
+                <button type="button" class="word-view-btn${this.viewMode === 'final' ? ' active' : ''}" data-view-mode="final">${escapeHtml(t('word.toolbar.mode.final'))}</button>
+                <button type="button" class="word-view-btn${this.viewMode === 'original' ? ' active' : ''}" data-view-mode="original">${escapeHtml(t('word.toolbar.mode.original'))}</button>
+              </div>
+              <button type="button" class="btn-rev-accept" data-bulk="accept" ${revisions.length === 0 ? 'disabled' : ''}>${escapeHtml(t('word.toolbar.acceptAll'))}</button>
+              <button type="button" class="btn-rev-reject" data-bulk="reject" ${revisions.length === 0 ? 'disabled' : ''}>${escapeHtml(t('word.toolbar.rejectAll'))}</button>
+              <button type="button" class="word-qb-btn" data-export-md="1">${escapeHtml(t('word.toolbar.markdown'))}</button>
+              <a class="btn-word-link" href="/api/word/export?documentId=${encodeURIComponent(this.documentId)}" target="_blank" rel="noopener">${escapeHtml(t('word.toolbar.export'))}</a>
+            </div>
+          </div>
+          ${quickbarHtml}
+          <div class="word-body-grid has-outline">
+            <nav class="word-outline-rail" aria-label="${escapeHtml(t('word.outline.title'))}">
+              <div class="word-outline-title">${escapeHtml(t('word.outline.title'))}</div>
+              ${outlineHtml}
+            </nav>
+            <article class="word-paper">
+              ${headerStripHtml}
+              ${docHtml || `<div class="word-muted">${escapeHtml(t('word.empty'))}</div>`}
+              ${footerStripHtml}
+            </article>
+            <aside class="word-review-pane">
+              <div class="word-section-title">${escapeHtml(t('word.review.revisionsTitle', { count: revisions.length }))}</div>
+              <div class="word-card-stack">${revHtml}</div>
+              <div class="word-section-title" style="margin-top:14px;">${escapeHtml(t('word.review.commentsTitle', { count: comments.length }))}</div>
+              <div class="word-card-stack">${commentHtml}</div>
+            </aside>
+          </div>
+          ${mdModalHtml}
         </div>
-        <div class="word-quickbar">
-          <span class="word-quickbar-label">${escapeHtml(qbLabel)}</span>
-          <button type="button" class="word-qb-btn" data-qb-style="Heading1" ${hasSelection ? '' : 'disabled'}>H1</button>
-          <button type="button" class="word-qb-btn" data-qb-style="Heading2" ${hasSelection ? '' : 'disabled'}>H2</button>
-          <button type="button" class="word-qb-btn" data-qb-style="Normal" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.body'))}</button>
-          <span class="word-qb-sep"></span>
-          <button type="button" class="word-qb-btn" data-qb-bold="1" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.bold'))}</button>
-          <button type="button" class="word-qb-btn" data-qb-align="left" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.alignLeft'))}</button>
-          <button type="button" class="word-qb-btn" data-qb-align="center" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.alignCenter'))}</button>
-          <span class="word-qb-sep"></span>
-          <button type="button" class="word-qb-btn" data-qb-comment="1" ${hasSelection ? '' : 'disabled'}>${escapeHtml(t('word.quickbar.comment'))}</button>
-        </div>
-        <div class="word-body-grid has-outline">
-          <nav class="word-outline-rail" aria-label="${escapeHtml(t('word.outline.title'))}">
-            <div class="word-outline-title">${escapeHtml(t('word.outline.title'))}</div>
-            ${outlineHtml}
-          </nav>
-          <article class="word-paper">
-            ${headerStripHtml}
-            ${docHtml || `<div class="word-muted">${escapeHtml(t('word.empty'))}</div>`}
-            ${footerStripHtml}
-          </article>
-          <aside class="word-review-pane">
-            <div class="word-section-title">${escapeHtml(t('word.review.revisionsTitle', { count: revisions.length }))}</div>
-            <div class="word-card-stack">${revHtml}</div>
-            <div class="word-section-title" style="margin-top:14px;">${escapeHtml(t('word.review.commentsTitle', { count: comments.length }))}</div>
-            <div class="word-card-stack">${commentHtml}</div>
-          </aside>
-        </div>
-        ${mdModalHtml}
-      </div>
-    `;
+      `;
+    }
 
     this.bindEvents();
+    this.onStateChange({
+      viewMode: this.viewMode,
+      selectedBlockId: this.selectedBlockId,
+      revisionsCount: revisions.length,
+      commentsCount: comments.length,
+      blocksCount: blocks.length,
+      tableCount
+    });
+  }
+
+  _roots() {
+    if (this.isSplitLayout) {
+      return [this.outlineContainer, this.paperContainer, this.reviewContainer].filter(Boolean);
+    }
+    return this.container ? [this.container] : [];
+  }
+
+  _queryAll(selector) {
+    const out = [];
+    for (const root of this._roots()) {
+      root.querySelectorAll(selector).forEach((el) => out.push(el));
+    }
+    return out;
   }
 
   bindEvents() {
-    this.container.querySelectorAll('[data-view-mode]').forEach((btn) => {
+    this._queryAll('[data-view-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mode = btn.getAttribute('data-view-mode');
-        if (mode && mode !== this.viewMode) {
-          this.viewMode = mode;
-          this.render(this.projection);
-        }
+        if (mode) this.setViewMode(mode);
       });
     });
 
-    this.container.querySelectorAll('[data-jump-block]').forEach((btn) => {
+    this._queryAll('[data-jump-block]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.getAttribute('data-jump-block');
-        if (!id) return;
-        this.selectedBlockId = id;
-        this.render(this.projection);
-        const target = this.container.querySelector(`[data-block-id="${CSS.escape(id)}"]`);
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (id) this.jumpToBlock(id);
       });
     });
 
-    this.container.querySelectorAll('.word-block[data-block-id]').forEach((el) => {
+    this._queryAll('.word-block[data-block-id], td[data-block-id]').forEach((el) => {
       el.addEventListener('click', (ev) => {
         if (ev.target?.closest?.('a, button')) return;
         const id = el.getAttribute('data-block-id');
@@ -377,23 +552,98 @@ export class WordRevisionViewer {
       });
     });
 
-    this.container.querySelectorAll('[data-qb-style]').forEach((btn) => {
+    this._queryAll('[data-qb-style]').forEach((btn) => {
       btn.addEventListener('click', () => this.formatSelected({ styleId: btn.getAttribute('data-qb-style') }));
     });
-    this.container.querySelectorAll('[data-qb-bold]').forEach((btn) => {
+    this._queryAll('[data-qb-bold]').forEach((btn) => {
       btn.addEventListener('click', () => this.formatSelected({ bold: true }));
     });
-    this.container.querySelectorAll('[data-qb-align]').forEach((btn) => {
+    this._queryAll('[data-qb-italic]').forEach((btn) => {
+      btn.addEventListener('click', () => this.formatSelected({ italic: true }));
+    });
+    this._queryAll('[data-qb-underline]').forEach((btn) => {
+      btn.addEventListener('click', () => this.formatSelected({ underline: true }));
+    });
+    this._queryAll('[data-qb-align]').forEach((btn) => {
       btn.addEventListener('click', () => this.formatSelected({ alignment: btn.getAttribute('data-qb-align') }));
     });
-    this.container.querySelector('[data-qb-comment]')?.addEventListener('click', async () => {
-      if (!this.selectedBlockId) return;
-      const text = window.prompt(t('word.quickbar.promptComment'));
-      if (!text || !text.trim()) return;
-      await this.addComment(this.selectedBlockId, text.trim());
+    this._queryAll('[data-qb-list]').forEach((btn) => {
+      btn.addEventListener('click', () => this.formatSelected({ listKind: btn.getAttribute('data-qb-list') }));
     });
 
-    this.container.querySelectorAll('[data-action]').forEach((btn) => {
+    this._queryAll('[data-qb-propose]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const block = this.getSelectedBlock();
+        if (!block) return;
+        if (this.onRequestProposeEdit) {
+          this.onRequestProposeEdit(block);
+          return;
+        }
+        const findText = window.prompt(t('word.proposeEdit.find'), block.plainText || '');
+        if (findText === null) return;
+        const replaceText = window.prompt(t('word.proposeEdit.replace'), findText);
+        if (replaceText === null) return;
+        await this.proposeEdit({ blockId: block.blockId, findText, replaceText });
+      });
+    });
+
+    this._queryAll('[data-qb-comment]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!this.selectedBlockId) return;
+        const text = window.prompt(t('word.quickbar.promptComment'));
+        if (!text || !text.trim()) return;
+        await this.addComment(this.selectedBlockId, text.trim());
+      });
+    });
+
+    this._queryAll('[data-qb-table-row]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tableId = this.getActiveTableId();
+        if (!tableId) {
+          this.onToast(t('word.table.noTable'), true);
+          return;
+        }
+        const raw = window.prompt(t('word.table.addRowPrompt'));
+        if (!raw || !raw.trim()) return;
+        const rowValues = raw.split(/[,，]/).map((s) => s.trim());
+        await this.manageTable({ action: 'add_row', tableId, rowValues });
+      });
+    });
+
+    this._queryAll('[data-qb-table-style]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tableId = this.getActiveTableId();
+        if (!tableId) {
+          this.onToast(t('word.table.noTable'), true);
+          return;
+        }
+        await this.manageTable({
+          action: 'style_table',
+          tableId,
+          headerFillHex: '#E8F0FE',
+          boldHeader: true,
+          borderColorHex: '#C5D5F0'
+        });
+      });
+    });
+
+    this._queryAll('[data-qb-page-setup]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.onRequestPageSetup) {
+          this.onRequestPageSetup(this.projection);
+        }
+      });
+    });
+
+    this._queryAll('[data-qb-media]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.onRequestInsertMedia) {
+          this.onRequestInsertMedia(this.selectedBlockId || null);
+        }
+      });
+    });
+
+    this._queryAll('[data-action]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const revId = btn.getAttribute('data-rev-id');
         const accept = btn.getAttribute('data-action') === 'accept';
@@ -402,14 +652,14 @@ export class WordRevisionViewer {
       });
     });
 
-    this.container.querySelectorAll('[data-bulk]').forEach((btn) => {
+    this._queryAll('[data-bulk]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const accept = btn.getAttribute('data-bulk') === 'accept';
         await this.resolveRevisions(null, accept);
       });
     });
 
-    this.container.querySelectorAll('[data-comment-reply]').forEach((btn) => {
+    this._queryAll('[data-comment-reply]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const commentId = btn.getAttribute('data-comment-reply');
         if (!commentId) return;
@@ -419,7 +669,7 @@ export class WordRevisionViewer {
       });
     });
 
-    this.container.querySelectorAll('[data-comment-delete]').forEach((btn) => {
+    this._queryAll('[data-comment-delete]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const commentId = btn.getAttribute('data-comment-delete');
         if (!commentId) return;
@@ -427,39 +677,36 @@ export class WordRevisionViewer {
       });
     });
 
-    this.container.querySelector('[data-export-md]')?.addEventListener('click', async () => {
-      const qs = new URLSearchParams({ documentId: this.documentId });
-      const res = await fetch(`/api/word/markdown?${qs}`);
-      if (!res.ok) {
-        this.onTrace('word.markdown.err', { status: res.status });
-        return;
-      }
-      const payload = await res.json();
-      this.markdownPreview = payload.markdown ?? '';
-      this.render(this.projection);
+    this._queryAll('[data-export-md]').forEach((btn) => {
+      btn.addEventListener('click', () => this.openMarkdownPreview());
     });
 
-    this.container.querySelector('[data-md-close]')?.addEventListener('click', () => {
-      this.markdownPreview = null;
-      this.render(this.projection);
-    });
-
-    this.container.querySelector('[data-md-backdrop]')?.addEventListener('click', (ev) => {
-      if (ev.target?.getAttribute?.('data-md-backdrop') === '1') {
+    this._queryAll('[data-md-close]').forEach((btn) => {
+      btn.addEventListener('click', () => {
         this.markdownPreview = null;
         this.render(this.projection);
-      }
+      });
     });
 
-    this.container.querySelector('[data-md-copy]')?.addEventListener('click', async (ev) => {
-      if (this.markdownPreview === null) return;
-      try {
-        await navigator.clipboard.writeText(this.markdownPreview);
-        const btn = ev.currentTarget;
-        if (btn) btn.textContent = t('word.md.copied');
-      } catch {
-        // Ignore clipboard permission denial
-      }
+    this._queryAll('[data-md-backdrop]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        if (ev.target?.getAttribute?.('data-md-backdrop') === '1') {
+          this.markdownPreview = null;
+          this.render(this.projection);
+        }
+      });
+    });
+
+    this._queryAll('[data-md-copy]').forEach((btn) => {
+      btn.addEventListener('click', async (ev) => {
+        if (this.markdownPreview === null) return;
+        try {
+          await navigator.clipboard.writeText(this.markdownPreview);
+          if (ev.currentTarget) ev.currentTarget.textContent = t('word.md.copied');
+        } catch {
+          // Ignore clipboard permission denial
+        }
+      });
     });
   }
 
@@ -488,6 +735,34 @@ export class WordRevisionViewer {
     await this.onMutated(payload);
   }
 
+  async proposeEdit({ blockId, findText, replaceText }) {
+    const res = await fetch('/api/word/propose-edit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: this.workspaceId,
+        branchId: this.branchId,
+        documentId: this.documentId,
+        blockId,
+        findText: findText || '',
+        replaceText: replaceText || '',
+        author: 'human:studio'
+      })
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      this.onTrace('word.proposeEdit.err', payload);
+      this.onToast(payload.error || 'Error', true);
+      return false;
+    }
+    this.onTrace('word.proposeEdit', payload.edit ?? payload);
+    if (payload.track?.projection) this.render(payload.track.projection);
+    else await this.load();
+    await this.onMutated(payload);
+    this.onToast(t('word.proposeEdit.done'), false);
+    return true;
+  }
+
   async addComment(blockId, commentText) {
     const res = await fetch('/api/word/comments', {
       method: 'POST',
@@ -511,6 +786,32 @@ export class WordRevisionViewer {
     await this.onMutated(payload);
   }
 
+  async manageTable(options) {
+    const res = await fetch('/api/word/table', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: this.workspaceId,
+        branchId: this.branchId,
+        documentId: this.documentId,
+        ...options,
+        author: 'human:studio'
+      })
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      this.onTrace('word.table.err', payload);
+      this.onToast(payload.error || 'Error', true);
+      return false;
+    }
+    this.onTrace('word.table', payload.result ?? payload);
+    if (payload.track?.projection) this.render(payload.track.projection);
+    else await this.load();
+    await this.onMutated(payload);
+    this.onToast(t('word.table.updated'), false);
+    return true;
+  }
+
   async manageSections(options) {
     const res = await fetch('/api/word/sections', {
       method: 'POST',
@@ -526,11 +827,44 @@ export class WordRevisionViewer {
     const payload = await res.json();
     if (!res.ok) {
       this.onTrace('word.sections.err', payload);
-      return;
+      this.onToast(payload.error || 'Error', true);
+      return false;
     }
     if (payload.track?.projection) this.render(payload.track.projection);
     else await this.load();
     await this.onMutated(payload);
+    return true;
+  }
+
+  async insertMedia({ base64Data, contentType, anchorBlockId, position = 'after', widthIn = 4.5, altText = '' }) {
+    const res = await fetch('/api/word/media', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: this.workspaceId,
+        branchId: this.branchId,
+        documentId: this.documentId,
+        base64Data,
+        contentType,
+        anchorBlockId,
+        position,
+        widthIn,
+        altText,
+        author: 'human:studio'
+      })
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      this.onTrace('word.media.err', payload);
+      this.onToast(payload.error || t('word.media.failed'), true);
+      return false;
+    }
+    this.onTrace('word.media', payload.result ?? payload);
+    if (payload.track?.projection) this.render(payload.track.projection);
+    else await this.load();
+    await this.onMutated(payload);
+    this.onToast(t('word.media.inserted'), false);
+    return true;
   }
 
   async resolveRevisions(revisionIds, accept) {

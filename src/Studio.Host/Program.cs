@@ -77,6 +77,10 @@ app.Use(async (ctx, next) =>
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.MapGet("/excel", (IWebHostEnvironment env) =>
+    Results.File(Path.Combine(env.WebRootPath, "excel.html"), "text/html; charset=utf-8"));
+app.MapGet("/word", (IWebHostEnvironment env) =>
+    Results.File(Path.Combine(env.WebRootPath, "word.html"), "text/html; charset=utf-8"));
 app.MapFallbackToFile("index.html");
 app.UseWebSockets();
 

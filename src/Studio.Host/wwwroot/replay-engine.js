@@ -123,7 +123,7 @@ export class AgentMotionReplayEngine {
 
   recordFrame(frame) {
     this.recordedFrames.push({
-      label: frame.label || 'AI 正在处理',
+      label: frame.label || t('replay.pointerDefault'),
       phase: frame.phase || 'executing',
       anchor: frame.anchor || '',
       cursorId: frame.cursorId || 'agent:primary',
@@ -304,7 +304,7 @@ export class AgentMotionReplayEngine {
     const ttlMs = Math.max(1000, Math.min(120000, Number(evt.ttlMs ?? evt.ttl_ms ?? 25000)));
     const anchor = evt.anchor || evt.range_a1 || 'A1';
     const phase = evt.phase || 'reading';
-    const agentName = evt.agentName || evt.agent_name || (cursorId === 'agent:primary' ? 'AI 助手' : cursorId);
+    const agentName = evt.agentName || evt.agent_name || (cursorId === 'agent:primary' ? t('chat.title') : cursorId);
     const statusLabel = evt.statusLabel || evt.status_label || evt.label || agentName;
     const color = resolveCursorColor(cursorId, evt.color);
     const sheetName = evt.sheetName || evt.sheet_name || this.getActiveSheetName?.() || null;
@@ -668,7 +668,7 @@ export class AgentMotionReplayEngine {
 
   async playMultiCursorDemo(onSyncServer = null) {
     const token = ++this._demoToken;
-    const sheet = this.getActiveSheetName?.() ?? '销售统计';
+    const sheet = this.getActiveSheetName?.() ?? t('excel.defaultSheetName');
     const script = this.buildMultiCursorDemoFrames(sheet);
 
     for (const round of script) {
@@ -725,7 +725,21 @@ export class AgentMotionReplayEngine {
     }
   }
 
-  buildMultiCursorDemoFrames(sheetName = '销售统计') {
+  buildMultiCursorDemoFrames(sheetName = t('excel.defaultSheetName')) {
+    if (this.appKind === 'word') {
+      return [
+        [
+          { cursorId: 'agent:editor', agentName: t('word.cursorDemo.editor'), color: '#4F46E5', sheetName: null, anchor: 'p_001', phase: 'reading', statusLabel: t('word.cursorDemo.step1a') },
+          { cursorId: 'agent:formatter', agentName: t('word.cursorDemo.formatter'), color: '#059669', sheetName: null, anchor: 'p_002', phase: 'staging', statusLabel: t('word.cursorDemo.step1b') },
+          { cursorId: 'agent:reviewer', agentName: t('word.cursorDemo.reviewer'), color: '#D97706', sheetName: null, anchor: 'p_003', phase: 'reading', statusLabel: t('word.cursorDemo.step1c') }
+        ],
+        [
+          { cursorId: 'agent:editor', agentName: t('word.cursorDemo.editor'), color: '#4F46E5', sheetName: null, anchor: 'p_002', phase: 'executing', statusLabel: t('word.cursorDemo.step2a') },
+          { cursorId: 'agent:formatter', agentName: t('word.cursorDemo.formatter'), color: '#059669', sheetName: null, anchor: 'tbl_1_r1_c1', phase: 'executing', statusLabel: t('word.cursorDemo.step2b') },
+          { cursorId: 'agent:reviewer', agentName: t('word.cursorDemo.reviewer'), color: '#D97706', sheetName: null, anchor: 'p_003', phase: 'executing', statusLabel: t('word.cursorDemo.step2c') }
+        ]
+      ];
+    }
     return [
       [
         { cursorId: 'agent:analyst', agentName: t('cursors.demo.analyst'), color: '#4F46E5', sheetName, anchor: 'A1:D3', phase: 'reading', statusLabel: t('cursors.demo.step1a') },

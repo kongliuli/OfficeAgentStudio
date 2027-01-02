@@ -45,6 +45,15 @@ const MODEL_PRESETS = {
 
 const params = new URLSearchParams(location.search);
 const requestedApp = (params.get('app') || params.get('mode') || '').toLowerCase();
+if (requestedApp === 'excel' || requestedApp === 'word') {
+  const forward = new URLSearchParams();
+  for (const key of ['workspace', 'doc', 'branch', 'lang']) {
+    const val = params.get(key);
+    if (val) forward.set(key, val);
+  }
+  const qs = forward.toString();
+  location.replace(`/${requestedApp}${qs ? `?${qs}` : ''}`);
+}
 const appKind = VALID_APPS.has(requestedApp) ? requestedApp : null;
 
 const launcherEl = document.getElementById('app-launcher');
