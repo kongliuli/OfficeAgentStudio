@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (Loop 2 — Isolated Product Backend Hosts)
+
+- Split the monolithic backend into 4 independent .NET 10 executable product host projects (`src/Products/ExcelAgent`, `src/Products/WordAgent`, `src/Products/PdfAgent`, `src/Products/PptAgent`) wired into `OfficeAgentStudio.sln`, while keeping `Studio.Host` compiling and working unchanged.
+- Added shared product host abstractions (`ProductHostProfile`, `ProductHostScope`, `ProductHostBootstrapper`) enforcing strict per-product isolation across DI services (only registering the product's own engine/store, including `WordDeepEngine` in `WordAgent`), HTTP routes, workspace document catalog/upload/rollback, builtin skills, and `/mcp/{kind}` endpoints (with `/mcp` and foreign `/mcp/{other}` returning 404).
+- Added isolated runtime defaults per product host (`ExcelAgent`: `5181` / `.officegit-excel` / `excel-main`, `WordAgent`: `5182` / `.officegit-word` / `word-main`, `PdfAgent`: `5183` / `.officegit-pdf` / `pdf-main`, `PptAgent`: `5184` / `.officegit-ppt` / `ppt-main`) and updated `StdioMcpProxy` to resolve product-scoped `/mcp/{kind}` paths without double-appending `/mcp`.
+- Added `src/Products/ProductHost.targets` to strip cross-product/community skills and isolate each product's builtin skills in both build and publish outputs, plus per-product publish scripts (`scripts/publish-product.ps1`, `publish-excel.ps1`, `publish-word.ps1`, `publish-pdf.ps1`, `publish-ppt.ps1`).
+- Fixed cross-platform Linux build/test compatibility (`Studio.Host.csproj` `skills/builtin` & `skills/community` output links, `DocumentIdGuard.ResolveSafePath` backslash normalization, and `StudioPdfFontResolver` standalone Linux TTF CJK font priority ahead of `.ttc`).
+- Added 5 comprehensive xUnit isolation tests (`ProductHostIsolationTests`, total xUnit tests 66 → 71) verifying concurrent startup, DI/route/upload/rollback isolation, 48-tool MCP accounting + `WordDeepEngine` execution, `StdioMcpProxy` routing, and build-output skill isolation.
+
 ## v2.1.0
 
 - Added the **Word Deep Engine** (`WordDeepEngine`) with strict `OpenXmlValidator(Office2019)` compliance: rich paragraph/run formatting & native bullet/decimal lists, hyperlink/Chinese heading/outline-level extraction, table CRUD + rectangular cell merge (`GridSpan`/`VerticalMerge`) + styling, headers/footers with native `PAGE` numbering, page setup (`A4`/`Letter`/`Legal`, orientation, margins), metadata properties, block/table deletion, comment reply/delete, Base64 PNG/JPEG image embedding with aspect-ratio preservation & captions, and clean Markdown export.

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>PptAgent</RootNamespace>
+    <AssemblyName>PptAgent</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Studio.Host\Studio.Host.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProductSkillContent Include="..\..\Studio.Core\Skills\builtin\ppt-deck-builder\**\*"
+                         Link="skills/builtin/ppt-deck-builder/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProductSkillContent Include="..\..\Studio.Core\Skills\builtin\ppt-polish-and-audit\**\*"
+                         Link="skills/builtin/ppt-polish-and-audit/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <Import Project="..\ProductHost.targets" />
+
+</Project>

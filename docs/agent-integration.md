@@ -62,6 +62,34 @@ args = [
 
 若已使用 `scripts/publish-local.ps1` 打包单目录发布版，可将 `command` 直接替换为 `V:\ws\active\suites\suite-office-agent\OfficeAgentStudio\publish\Studio.Host.exe`，`args` 简化为 `["--stdio", "--endpoint", "http://127.0.0.1:5180"]`。
 
+### 2.1 直连独立单品后端宿主（推荐用于单品独立部署）
+
+当使用 4 个独立后端项目（`ExcelAgent` / `WordAgent` / `PdfAgent` / `PptAgent`）时，各单品仅暴露自身的 `/mcp/{kind}`（不映射 `/mcp` 或其他品类的 `/mcp/{other}`），且 `--stdio` 默认自动指向本品端点：
+
+```json
+{
+  "mcpServers": {
+    "excel-agent": { "url": "http://127.0.0.1:5181/mcp/excel" },
+    "word-agent":  { "url": "http://127.0.0.1:5182/mcp/word" },
+    "pdf-agent":   { "url": "http://127.0.0.1:5183/mcp/pdf" },
+    "ppt-agent":   { "url": "http://127.0.0.1:5184/mcp/ppt" }
+  }
+}
+```
+
+Stdio 代理示例（以独立发布的 `WordAgent` 为例）：
+
+```json
+{
+  "mcpServers": {
+    "word-agent-stdio": {
+      "command": "publish/WordAgent/WordAgent.exe",
+      "args": ["--stdio", "--endpoint", "http://127.0.0.1:5182"]
+    }
+  }
+}
+```
+
 ---
 
 ## 3. 真实 Agent 高频单文档实战验收清单

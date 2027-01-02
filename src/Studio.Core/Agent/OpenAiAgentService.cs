@@ -8,6 +8,7 @@ using ModelContextProtocol.Protocol;
 using Studio.Core.GitEngine;
 using Studio.Core.Mcp;
 using Studio.Core.Skills;
+using Studio.Core.Workspace;
 
 namespace Studio.Core.Agent;
 
@@ -69,6 +70,7 @@ public sealed class OpenAiAgentService : IDisposable
     private readonly SqliteHotSnapshotEngine _hotEngine;
     private readonly SkillCatalogService? _skillCatalog;
     private readonly IReadOnlyList<IAgentPromptContributor> _promptContributors;
+    private readonly ProductHostScope? _productScope;
     private readonly HttpClient _http;
     private readonly HttpClient _directHttp;
 
@@ -76,7 +78,8 @@ public sealed class OpenAiAgentService : IDisposable
         StudioMcpToolExecutor toolExecutor,
         SqliteHotSnapshotEngine hotEngine,
         SkillCatalogService? skillCatalog = null,
-        IEnumerable<IAgentPromptContributor>? promptContributors = null)
+        IEnumerable<IAgentPromptContributor>? promptContributors = null,
+        ProductHostScope? productScope = null)
     {
         _toolExecutor = toolExecutor;
         _toolRegistry = toolExecutor.Registry;
@@ -85,6 +88,7 @@ public sealed class OpenAiAgentService : IDisposable
         _promptContributors = promptContributors?
             .OrderBy(c => c.Order)
             .ToList() ?? [];
+        _productScope = productScope;
         _http = CreateResilientClient(useProxy: true);
         _directHttp = CreateResilientClient(useProxy: false);
     }
@@ -156,7 +160,9 @@ public sealed class OpenAiAgentService : IDisposable
             request.DocumentId);
 
         var endpoint = BuildChatCompletionsUri(request.ModelConfig.BaseUrl);
-        var activeKinds = request.ActiveKinds is { Length: > 0 } ? request.ActiveKinds : ["excel"];
+        var activeKinds = _productScope is not null
+            ? [_productScope.Kind]
+            : (request.ActiveKinds is { Length: > 0 } ? request.ActiveKinds : ["excel"]);
         var mcpTools = _toolRegistry.GetToolsForKinds(activeKinds);
         var openAiTools = ConvertMcpToolsToOpenAiTools(mcpTools);
 

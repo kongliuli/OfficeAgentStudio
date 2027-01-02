@@ -21,9 +21,9 @@ public sealed class WorkspaceGitMcpToolModule : IMcpToolModule
 
     private readonly WorkspaceDocumentCatalog _catalog;
     private readonly SqliteHotSnapshotEngine _hotEngine;
-    private readonly WordDocumentStore _wordStore;
-    private readonly PdfDocumentStore _pdfStore;
-    private readonly PptDocumentStore _pptStore;
+    private readonly WordDocumentStore? _wordStore;
+    private readonly PdfDocumentStore? _pdfStore;
+    private readonly PptDocumentStore? _pptStore;
     private readonly ColdWorkbookExporter _coldExporter;
     private readonly CanvasRpcBridge _bridge;
     private readonly ApprovalGateService _approvalGate;
@@ -31,21 +31,21 @@ public sealed class WorkspaceGitMcpToolModule : IMcpToolModule
     public WorkspaceGitMcpToolModule(
         WorkspaceDocumentCatalog catalog,
         SqliteHotSnapshotEngine hotEngine,
-        WordDocumentStore wordStore,
-        PdfDocumentStore pdfStore,
-        PptDocumentStore pptStore,
         ColdWorkbookExporter coldExporter,
         CanvasRpcBridge bridge,
-        ApprovalGateService approvalGate)
+        ApprovalGateService approvalGate,
+        WordDocumentStore? wordStore = null,
+        PdfDocumentStore? pdfStore = null,
+        PptDocumentStore? pptStore = null)
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _hotEngine = hotEngine ?? throw new ArgumentNullException(nameof(hotEngine));
-        _wordStore = wordStore ?? throw new ArgumentNullException(nameof(wordStore));
-        _pdfStore = pdfStore ?? throw new ArgumentNullException(nameof(pdfStore));
-        _pptStore = pptStore ?? throw new ArgumentNullException(nameof(pptStore));
         _coldExporter = coldExporter ?? throw new ArgumentNullException(nameof(coldExporter));
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         _approvalGate = approvalGate ?? throw new ArgumentNullException(nameof(approvalGate));
+        _wordStore = wordStore;
+        _pdfStore = pdfStore;
+        _pptStore = pptStore;
     }
 
     public string ModuleName => "workspace-git";
@@ -139,6 +139,7 @@ public sealed class WorkspaceGitMcpToolModule : IMcpToolModule
                 string? coldCommitHash = null;
                 if (docEntry?.Kind == "word")
                 {
+                    if (_wordStore is null) throw new InvalidOperationException("WordDocumentStore is not configured on this host.");
                     var track = await _wordStore.CheckpointAndTrackAsync(workspaceId, branchId, documentId, "agent:mcp", message, ct);
                     return McpToolResultHelper.OkResult(new
                     {
@@ -150,6 +151,7 @@ public sealed class WorkspaceGitMcpToolModule : IMcpToolModule
                 }
                 else if (docEntry?.Kind == "ppt")
                 {
+                    if (_pptStore is null) throw new InvalidOperationException("PptDocumentStore is not configured on this host.");
                     var track = await _pptStore.CheckpointAndTrackAsync(workspaceId, branchId, documentId, "agent:mcp", message, ct);
                     return McpToolResultHelper.OkResult(new
                     {
@@ -161,6 +163,7 @@ public sealed class WorkspaceGitMcpToolModule : IMcpToolModule
                 }
                 else if (docEntry?.Kind == "pdf")
                 {
+                    if (_pdfStore is null) throw new InvalidOperationException("PdfDocumentStore is not configured on this host.");
                     snapshotJson = JsonSerializer.Serialize(await _pdfStore.GetOverlayStateAsync(documentId, ct), McpToolResultHelper.JsonOptions);
                 }
                 else

@@ -35,6 +35,7 @@ public sealed class StudioPdfFontResolver : IFontResolver
         // Linux standalone CJK TTF (prioritized ahead of .ttc for PDFsharp 6.1.1 compatibility)
         "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
         "/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf",
+        "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
         "/usr/share/fonts/truetype/arphic/uming.ttf",
         "/usr/share/fonts/truetype/arphic/ukai.ttf",

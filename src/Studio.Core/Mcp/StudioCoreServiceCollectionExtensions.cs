@@ -94,7 +94,8 @@ public static class StudioCoreServiceCollectionExtensions
     public static IServiceCollection AddStudioMcpServer(
         this IServiceCollection services,
         string? serverTitle = null,
-        string? serverDescription = null)
+        string? serverDescription = null,
+        string? serverName = null)
     {
         ArgumentNullException.ThrowIfNull(services);
 
@@ -107,7 +108,7 @@ public static class StudioCoreServiceCollectionExtensions
             {
                 options.ServerInfo = new Implementation
                 {
-                    Name = StudioTelemetry.ServiceName,
+                    Name = string.IsNullOrWhiteSpace(serverName) ? StudioTelemetry.ServiceName : serverName,
                     Title = serverTitle ?? "Office Agent Studio",
                     Version = StudioTelemetry.ServiceVersion,
                     Description = serverDescription ?? "Local-first multi-format Office Agent workbench (Excel, Word, PDF, PPT) with Office-Git time machine and SEP-2322 approvals."

@@ -77,10 +77,29 @@ dotnet run --project src/Studio.Host/Studio.Host.csproj --urls http://127.0.0.1:
 
 ---
 
+## 独立单品后端宿主 / Independent Product Hosts
+
+除一体化 `Studio.Host` 外，解决方案还提供 **4 个严格隔离的独立 .NET 10 后端可执行项目**（各自仅注册本品引擎/存储、HTTP 路由、内置 Skill 与单一 `/mcp/{kind}` 端点，可并行独立运行与发布）：
+
+| 产品项目 | 默认地址 | MCP 端点 | 默认数据目录 | 内置 Skill | 独立发布脚本 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `src/Products/ExcelAgent` | `http://127.0.0.1:5181` | `/mcp/excel` (16 工具) | `.officegit-excel` | `excel-sheet-organizer` | `scripts/publish-excel.ps1` |
+| `src/Products/WordAgent` | `http://127.0.0.1:5182` | `/mcp/word` (17 工具，含 `WordDeepEngine`) | `.officegit-word` | `word-contract-redline`, `word-report-formatter` | `scripts/publish-word.ps1` |
+| `src/Products/PdfAgent` | `http://127.0.0.1:5183` | `/mcp/pdf` (16 工具) | `.officegit-pdf` | `pdf-contract-review`, `pdf-deep-analysis` | `scripts/publish-pdf.ps1` |
+| `src/Products/PptAgent` | `http://127.0.0.1:5184` | `/mcp/ppt` (17 工具) | `.officegit-ppt` | `ppt-deck-builder`, `ppt-polish-and-audit` | `scripts/publish-ppt.ps1` |
+
+```powershell
+# 示例：独立启动 WordAgent 或使用其 --stdio MCP 代理
+dotnet run --project src/Products/WordAgent/WordAgent.csproj
+dotnet run --project src/Products/WordAgent/WordAgent.csproj -- --stdio --endpoint http://127.0.0.1:5182
+```
+
+---
+
 ## 自动化测试 / Verification
 
 ```powershell
-# 运行全部 66 项 xUnit 单元测试（Core / Word 深度 / PDF / PPT / Skills 含外部挂载 / Excel 多光标 / 安全加固）
+# 运行全部 71 项 xUnit 单元测试（Core / Word 深度 / PDF / PPT / Skills 含外部挂载 / Excel 多光标 / 安全加固 / 四单品隔离）
 dotnet test OfficeAgentStudio.sln --nologo
 node scripts/test-excel-bridge-unit.mjs
 node scripts/test-stdio.mjs

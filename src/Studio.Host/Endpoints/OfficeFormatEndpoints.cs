@@ -17,7 +17,7 @@ public static class OfficeFormatEndpoints
         return app;
     }
 
-    private static void MapExcelEndpoints(IEndpointRouteBuilder app)
+    public static IEndpointRouteBuilder MapExcelEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/excel/snapshot", async (
             string documentId,
@@ -87,9 +87,10 @@ public static class OfficeFormatEndpoints
                 return Results.BadRequest(new { error = ex.Message });
             }
         });
+        return app;
     }
 
-    private static void MapWordEndpoints(IEndpointRouteBuilder app)
+    public static IEndpointRouteBuilder MapWordEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/word/projection", async (
             string? documentId,
@@ -226,9 +227,10 @@ public static class OfficeFormatEndpoints
                 return Results.BadRequest(new { error = ex.Message });
             }
         });
+        return app;
     }
 
-    private static void MapPdfEndpoints(IEndpointRouteBuilder app)
+    public static IEndpointRouteBuilder MapPdfEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/pdf/structure", async (
             string? documentId,
@@ -372,9 +374,10 @@ public static class OfficeFormatEndpoints
                 return Results.BadRequest(new { error = ex.Message });
             }
         });
+        return app;
     }
 
-    private static void MapPptEndpoints(IEndpointRouteBuilder app)
+    public static IEndpointRouteBuilder MapPptEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/ppt/projection", async (
             string? documentId,
@@ -523,5 +526,6 @@ public static class OfficeFormatEndpoints
                 return Results.BadRequest(new { error = ex.Message });
             }
         });
+        return app;
     }
 }

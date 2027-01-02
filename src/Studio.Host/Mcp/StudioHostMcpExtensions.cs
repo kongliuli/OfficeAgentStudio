@@ -146,7 +146,7 @@ public static class StudioHostMcpExtensions
         SkillCatalogService? skillCatalog = null)
     {
         var registry = new McpToolRegistry([
-            new WorkspaceGitMcpToolModule(catalog, hotEngine, wordStore, pdfStore, pptStore, coldExporter, bridge, approvalGate),
+            new WorkspaceGitMcpToolModule(catalog, hotEngine, coldExporter, bridge, approvalGate, wordStore, pdfStore, pptStore),
             new CanvasViewportMcpToolModule(bridge, cursors),
             new SkillMcpToolModule(skillCatalog),
             new ExcelMcpToolModule(catalog, hotEngine, bridge, cursors, approvalGate),
