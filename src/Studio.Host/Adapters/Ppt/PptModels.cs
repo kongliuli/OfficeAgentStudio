@@ -100,7 +100,8 @@ public sealed record PptDeckProjection(
     string AspectRatio,
     IReadOnlyList<PptSlideDetail> Slides,
     IReadOnlyList<PptLayoutWarning> LayoutWarnings,
-    PptThemeInfo? Theme = null);
+    PptThemeInfo? Theme = null,
+    IReadOnlyList<string>? LayoutNames = null);
 
 public sealed record PptEditSlideRequest(
     int SlideNumber,

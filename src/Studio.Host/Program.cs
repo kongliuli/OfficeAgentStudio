@@ -81,6 +81,10 @@ app.MapGet("/excel", (IWebHostEnvironment env) =>
     Results.File(Path.Combine(env.WebRootPath, "excel.html"), "text/html; charset=utf-8"));
 app.MapGet("/word", (IWebHostEnvironment env) =>
     Results.File(Path.Combine(env.WebRootPath, "word.html"), "text/html; charset=utf-8"));
+app.MapGet("/pdf", (IWebHostEnvironment env) =>
+    Results.File(Path.Combine(env.WebRootPath, "pdf.html"), "text/html; charset=utf-8"));
+app.MapGet("/ppt", (IWebHostEnvironment env) =>
+    Results.File(Path.Combine(env.WebRootPath, "ppt.html"), "text/html; charset=utf-8"));
 app.MapFallbackToFile("index.html");
 app.UseWebSockets();
 
