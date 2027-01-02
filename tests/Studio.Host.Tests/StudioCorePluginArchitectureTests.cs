@@ -185,15 +185,15 @@ public sealed class StudioCorePluginArchitectureTests : IDisposable
         var executor = sp.GetRequiredService<StudioMcpToolExecutor>();
 
         var allSkills = catalog.ListSkills(null, includeDisabled: true);
-        Assert.Equal(14, allSkills.Count);
-        Assert.Equal(8, allSkills.Count(s => s.Source == "builtin"));
+        Assert.Equal(15, allSkills.Count);
+        Assert.Equal(9, allSkills.Count(s => s.Source == "builtin"));
         Assert.Equal(6, allSkills.Count(s => s.Source == "external"));
 
         var listRes = await executor.ExecuteToolDirectAsync("skill_list", new JsonObject());
         Assert.NotEqual(true, listRes.IsError);
         var listJson = Assert.IsType<TextContentBlock>(listRes.Content[0]).Text;
         using var doc = JsonDocument.Parse(listJson);
-        Assert.Equal(14, doc.RootElement.GetProperty("count").GetInt32());
+        Assert.Equal(15, doc.RootElement.GetProperty("count").GetInt32());
 
         var firstSkillName = allSkills[0].Metadata.Name;
         var loadRes = await executor.ExecuteToolDirectAsync("skill_load", new JsonObject

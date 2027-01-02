@@ -637,7 +637,7 @@ public sealed class PptDeepEngineTests : IDisposable
             "v3-deck",
             new PptManageThemeRequest(Action: "apply_preset", PresetId: "executive-blue", ApplyToSlides: true));
 
-        Assert.True(themeTrack.ColdCommitted);
+        Assert.True(themeTrack!.ColdCommitted);
         Assert.Equal("executive-blue", themeResult.AppliedPresetId);
         Assert.NotEqual(genTrack.HotCommitId, themeTrack.HotCommitId);
 
